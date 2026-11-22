@@ -385,9 +385,7 @@ pub(super) fn swap_br_strided_scalar(
     h: usize,
     stride: usize,
 ) {
-    for y in 0..h {
-        swap_br_row_scalar(t, &mut buf[y * stride..][..w * 4]);
-    }
+    strided_inplace!(swap_br_row_scalar, t, buf, w, h, stride, 4);
 }
 pub(super) fn copy_swap_br_strided_scalar(
     t: ScalarToken,
@@ -398,9 +396,7 @@ pub(super) fn copy_swap_br_strided_scalar(
     ss: usize,
     ds: usize,
 ) {
-    for y in 0..h {
-        copy_swap_br_row_scalar(t, &src[y * ss..][..w * 4], &mut dst[y * ds..][..w * 4]);
-    }
+    strided_copy!(copy_swap_br_row_scalar, t, src, dst, w, h, ss, ds, 4, 4);
 }
 pub(super) fn fill_alpha_strided_scalar(
     t: ScalarToken,
@@ -409,9 +405,7 @@ pub(super) fn fill_alpha_strided_scalar(
     h: usize,
     stride: usize,
 ) {
-    for y in 0..h {
-        fill_alpha_row_scalar(t, &mut buf[y * stride..][..w * 4]);
-    }
+    strided_inplace!(fill_alpha_row_scalar, t, buf, w, h, stride, 4);
 }
 pub(super) fn rgb_to_bgra_strided_scalar(
     t: ScalarToken,
@@ -422,9 +416,7 @@ pub(super) fn rgb_to_bgra_strided_scalar(
     ss: usize,
     ds: usize,
 ) {
-    for y in 0..h {
-        rgb_to_bgra_row_scalar(t, &src[y * ss..][..w * 3], &mut dst[y * ds..][..w * 4]);
-    }
+    strided_copy!(rgb_to_bgra_row_scalar, t, src, dst, w, h, ss, ds, 3, 4);
 }
 pub(super) fn rgb_to_rgba_strided_scalar(
     t: ScalarToken,
@@ -435,9 +427,7 @@ pub(super) fn rgb_to_rgba_strided_scalar(
     ss: usize,
     ds: usize,
 ) {
-    for y in 0..h {
-        rgb_to_rgba_row_scalar(t, &src[y * ss..][..w * 3], &mut dst[y * ds..][..w * 4]);
-    }
+    strided_copy!(rgb_to_rgba_row_scalar, t, src, dst, w, h, ss, ds, 3, 4);
 }
 pub(super) fn gray_to_4bpp_strided_scalar(
     t: ScalarToken,
@@ -448,9 +438,7 @@ pub(super) fn gray_to_4bpp_strided_scalar(
     ss: usize,
     ds: usize,
 ) {
-    for y in 0..h {
-        gray_to_4bpp_row_scalar(t, &src[y * ss..][..w], &mut dst[y * ds..][..w * 4]);
-    }
+    strided_copy!(gray_to_4bpp_row_scalar, t, src, dst, w, h, ss, ds, 1, 4);
 }
 pub(super) fn gray_alpha_to_4bpp_strided_scalar(
     t: ScalarToken,
@@ -461,9 +449,18 @@ pub(super) fn gray_alpha_to_4bpp_strided_scalar(
     ss: usize,
     ds: usize,
 ) {
-    for y in 0..h {
-        gray_alpha_to_4bpp_row_scalar(t, &src[y * ss..][..w * 2], &mut dst[y * ds..][..w * 4]);
-    }
+    strided_copy!(
+        gray_alpha_to_4bpp_row_scalar,
+        t,
+        src,
+        dst,
+        w,
+        h,
+        ss,
+        ds,
+        2,
+        4
+    );
 }
 pub(super) fn swap_bgr_strided_scalar(
     t: ScalarToken,
@@ -472,9 +469,7 @@ pub(super) fn swap_bgr_strided_scalar(
     h: usize,
     stride: usize,
 ) {
-    for y in 0..h {
-        swap_bgr_row_scalar(t, &mut buf[y * stride..][..w * 3]);
-    }
+    strided_inplace!(swap_bgr_row_scalar, t, buf, w, h, stride, 3);
 }
 pub(super) fn copy_swap_bgr_strided_scalar(
     t: ScalarToken,
@@ -485,9 +480,7 @@ pub(super) fn copy_swap_bgr_strided_scalar(
     ss: usize,
     ds: usize,
 ) {
-    for y in 0..h {
-        copy_swap_bgr_row_scalar(t, &src[y * ss..][..w * 3], &mut dst[y * ds..][..w * 3]);
-    }
+    strided_copy!(copy_swap_bgr_row_scalar, t, src, dst, w, h, ss, ds, 3, 3);
 }
 pub(super) fn rgba_to_rgb_strided_scalar(
     t: ScalarToken,
@@ -498,9 +491,7 @@ pub(super) fn rgba_to_rgb_strided_scalar(
     ss: usize,
     ds: usize,
 ) {
-    for y in 0..h {
-        rgba_to_rgb_row_scalar(t, &src[y * ss..][..w * 4], &mut dst[y * ds..][..w * 3]);
-    }
+    strided_copy!(rgba_to_rgb_row_scalar, t, src, dst, w, h, ss, ds, 4, 3);
 }
 pub(super) fn bgra_to_rgb_strided_scalar(
     t: ScalarToken,
@@ -511,9 +502,7 @@ pub(super) fn bgra_to_rgb_strided_scalar(
     ss: usize,
     ds: usize,
 ) {
-    for y in 0..h {
-        bgra_to_rgb_row_scalar(t, &src[y * ss..][..w * 4], &mut dst[y * ds..][..w * 3]);
-    }
+    strided_copy!(bgra_to_rgb_row_scalar, t, src, dst, w, h, ss, ds, 4, 3);
 }
 
 // ===========================================================================
@@ -527,9 +516,7 @@ pub(super) fn rotate_left_strided_scalar(
     h: usize,
     stride: usize,
 ) {
-    for y in 0..h {
-        rotate_left_row_scalar(t, &mut buf[y * stride..][..w * 4]);
-    }
+    strided_inplace!(rotate_left_row_scalar, t, buf, w, h, stride, 4);
 }
 pub(super) fn copy_rotate_left_strided_scalar(
     t: ScalarToken,
@@ -540,9 +527,7 @@ pub(super) fn copy_rotate_left_strided_scalar(
     ss: usize,
     ds: usize,
 ) {
-    for y in 0..h {
-        copy_rotate_left_row_scalar(t, &src[y * ss..][..w * 4], &mut dst[y * ds..][..w * 4]);
-    }
+    strided_copy!(copy_rotate_left_row_scalar, t, src, dst, w, h, ss, ds, 4, 4);
 }
 pub(super) fn rotate_right_strided_scalar(
     t: ScalarToken,
@@ -551,9 +536,7 @@ pub(super) fn rotate_right_strided_scalar(
     h: usize,
     stride: usize,
 ) {
-    for y in 0..h {
-        rotate_right_row_scalar(t, &mut buf[y * stride..][..w * 4]);
-    }
+    strided_inplace!(rotate_right_row_scalar, t, buf, w, h, stride, 4);
 }
 pub(super) fn copy_rotate_right_strided_scalar(
     t: ScalarToken,
@@ -564,9 +547,18 @@ pub(super) fn copy_rotate_right_strided_scalar(
     ss: usize,
     ds: usize,
 ) {
-    for y in 0..h {
-        copy_rotate_right_row_scalar(t, &src[y * ss..][..w * 4], &mut dst[y * ds..][..w * 4]);
-    }
+    strided_copy!(
+        copy_rotate_right_row_scalar,
+        t,
+        src,
+        dst,
+        w,
+        h,
+        ss,
+        ds,
+        4,
+        4
+    );
 }
 pub(super) fn reverse_4bpp_strided_scalar(
     t: ScalarToken,
@@ -575,9 +567,7 @@ pub(super) fn reverse_4bpp_strided_scalar(
     h: usize,
     stride: usize,
 ) {
-    for y in 0..h {
-        reverse_4bpp_row_scalar(t, &mut buf[y * stride..][..w * 4]);
-    }
+    strided_inplace!(reverse_4bpp_row_scalar, t, buf, w, h, stride, 4);
 }
 pub(super) fn copy_reverse_4bpp_strided_scalar(
     t: ScalarToken,
@@ -588,9 +578,18 @@ pub(super) fn copy_reverse_4bpp_strided_scalar(
     ss: usize,
     ds: usize,
 ) {
-    for y in 0..h {
-        copy_reverse_4bpp_row_scalar(t, &src[y * ss..][..w * 4], &mut dst[y * ds..][..w * 4]);
-    }
+    strided_copy!(
+        copy_reverse_4bpp_row_scalar,
+        t,
+        src,
+        dst,
+        w,
+        h,
+        ss,
+        ds,
+        4,
+        4
+    );
 }
 pub(super) fn fill_alpha_first_strided_scalar(
     t: ScalarToken,
@@ -599,9 +598,7 @@ pub(super) fn fill_alpha_first_strided_scalar(
     h: usize,
     stride: usize,
 ) {
-    for y in 0..h {
-        fill_alpha_first_row_scalar(t, &mut buf[y * stride..][..w * 4]);
-    }
+    strided_inplace!(fill_alpha_first_row_scalar, t, buf, w, h, stride, 4);
 }
 pub(super) fn rgb_to_argb_strided_scalar(
     t: ScalarToken,
@@ -612,9 +609,7 @@ pub(super) fn rgb_to_argb_strided_scalar(
     ss: usize,
     ds: usize,
 ) {
-    for y in 0..h {
-        rgb_to_argb_row_scalar(t, &src[y * ss..][..w * 3], &mut dst[y * ds..][..w * 4]);
-    }
+    strided_copy!(rgb_to_argb_row_scalar, t, src, dst, w, h, ss, ds, 3, 4);
 }
 pub(super) fn rgb_to_abgr_strided_scalar(
     t: ScalarToken,
@@ -625,9 +620,7 @@ pub(super) fn rgb_to_abgr_strided_scalar(
     ss: usize,
     ds: usize,
 ) {
-    for y in 0..h {
-        rgb_to_abgr_row_scalar(t, &src[y * ss..][..w * 3], &mut dst[y * ds..][..w * 4]);
-    }
+    strided_copy!(rgb_to_abgr_row_scalar, t, src, dst, w, h, ss, ds, 3, 4);
 }
 pub(super) fn argb_to_rgb_strided_scalar(
     t: ScalarToken,
@@ -638,9 +631,7 @@ pub(super) fn argb_to_rgb_strided_scalar(
     ss: usize,
     ds: usize,
 ) {
-    for y in 0..h {
-        argb_to_rgb_row_scalar(t, &src[y * ss..][..w * 4], &mut dst[y * ds..][..w * 3]);
-    }
+    strided_copy!(argb_to_rgb_row_scalar, t, src, dst, w, h, ss, ds, 4, 3);
 }
 pub(super) fn argb_to_bgr_strided_scalar(
     t: ScalarToken,
@@ -651,9 +642,7 @@ pub(super) fn argb_to_bgr_strided_scalar(
     ss: usize,
     ds: usize,
 ) {
-    for y in 0..h {
-        argb_to_bgr_row_scalar(t, &src[y * ss..][..w * 4], &mut dst[y * ds..][..w * 3]);
-    }
+    strided_copy!(argb_to_bgr_row_scalar, t, src, dst, w, h, ss, ds, 4, 3);
 }
 pub(super) fn gray_to_4bpp_alpha_first_strided_scalar(
     t: ScalarToken,
@@ -664,9 +653,18 @@ pub(super) fn gray_to_4bpp_alpha_first_strided_scalar(
     ss: usize,
     ds: usize,
 ) {
-    for y in 0..h {
-        gray_to_4bpp_alpha_first_row_scalar(t, &src[y * ss..][..w], &mut dst[y * ds..][..w * 4]);
-    }
+    strided_copy!(
+        gray_to_4bpp_alpha_first_row_scalar,
+        t,
+        src,
+        dst,
+        w,
+        h,
+        ss,
+        ds,
+        1,
+        4
+    );
 }
 pub(super) fn gray_alpha_to_4bpp_alpha_first_strided_scalar(
     t: ScalarToken,
@@ -677,13 +675,18 @@ pub(super) fn gray_alpha_to_4bpp_alpha_first_strided_scalar(
     ss: usize,
     ds: usize,
 ) {
-    for y in 0..h {
-        gray_alpha_to_4bpp_alpha_first_row_scalar(
-            t,
-            &src[y * ss..][..w * 2],
-            &mut dst[y * ds..][..w * 4],
-        );
-    }
+    strided_copy!(
+        gray_alpha_to_4bpp_alpha_first_row_scalar,
+        t,
+        src,
+        dst,
+        w,
+        h,
+        ss,
+        ds,
+        2,
+        4
+    );
 }
 
 // ===========================================================================
