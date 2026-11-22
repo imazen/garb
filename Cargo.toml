@@ -25,15 +25,15 @@ exclude = [
 ]
 
 [dependencies]
-archmage = { version = "0.9.32", default-features = false, features = ["macros"] }
-magetypes = { version = "0.9.32", default-features = false, optional = true }
+archmage = { version = "0.9.33", default-features = false, features = ["macros"] }
+magetypes = { version = "0.9.33", default-features = false, optional = true }
 bytemuck = { version = "1.25.2", default-features = false, optional = true }
 paste = { package = "pastey", version = "0.2.3", optional = true }
 rgb = { version = "0.8.53", features = ["bytemuck"], optional = true }
 imgref = { version = "1.12.3", optional = true }
 
 [dev-dependencies]
-archmage = { version = "0.9.32", default-features = false, features = ["std", "testable_dispatch"] }
+archmage = { version = "0.9.33", default-features = false, features = ["std", "testable_dispatch"] }
 rgb = { version = "0.8.53", features = ["bytemuck"] }
 imgref = "1.12.3"
 criterion = { version = "0.8.2", default-features = false, features = ["plotters", "html_reports"] }
