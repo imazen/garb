@@ -9,6 +9,52 @@
 use crate::SizeError;
 use archmage::incant;
 
+macro_rules! strided_inplace {
+    ($row_fn:expr, $t:expr, $buf:expr, $w:expr, $h:expr, $stride:expr, $bpp:expr) => {{
+        let row_bytes = $w * $bpp;
+        if row_bytes == 0 || $h == 0 {
+            return;
+        }
+        let (rows, len, step) = if $stride == row_bytes {
+            let n = $h * row_bytes;
+            (1, n, n)
+        } else {
+            ($h, row_bytes, $stride)
+        };
+        let mut rem = $buf;
+        for _ in 0..rows {
+            let Some(r) = rem.get_mut(..len) else { break };
+            $row_fn($t, r);
+            rem = rem.get_mut(step..).unwrap_or(&mut []);
+        }
+    }};
+}
+
+macro_rules! strided_copy {
+    ($row_fn:expr, $t:expr, $src:expr, $dst:expr, $w:expr, $h:expr, $ss:expr, $ds:expr, $sbpp:expr, $dbpp:expr) => {{
+        let s_bytes = $w * $sbpp;
+        let d_bytes = $w * $dbpp;
+        if $w == 0 || $h == 0 {
+            return;
+        }
+        let (rows, s_len, s_step, d_len, d_step) = if $ss == s_bytes && $ds == d_bytes {
+            (1, $h * s_bytes, $h * s_bytes, $h * d_bytes, $h * d_bytes)
+        } else {
+            ($h, s_bytes, $ss, d_bytes, $ds)
+        };
+        let mut rem_s = $src;
+        let mut rem_d = $dst;
+        for _ in 0..rows {
+            let (Some(sr), Some(dr)) = (rem_s.get(..s_len), rem_d.get_mut(..d_len)) else {
+                break;
+            };
+            $row_fn($t, sr, dr);
+            rem_s = rem_s.get(s_step..).unwrap_or(&[]);
+            rem_d = rem_d.get_mut(d_step..).unwrap_or(&mut []);
+        }
+    }};
+}
+
 mod scalar;
 use scalar::*;
 
