@@ -59,38 +59,6 @@
 #![no_std]
 #![forbid(unsafe_code)]
 #![cfg_attr(test, allow(deprecated))]
-#![cfg_attr(
-    all(feature = "experimental", not(feature = "rgb")),
-    deprecated(
-        since = "0.2.9",
-        note = "garb Cargo feature `experimental` is deprecated and queued for removal in 0.3.0; remove `experimental` from Cargo features (use `zenpixels-convert` for depth/luma/alpha)"
-    )
-)]
-#![cfg_attr(
-    all(
-        feature = "rgb",
-        not(feature = "imgref"),
-        not(feature = "experimental")
-    ),
-    deprecated(
-        since = "0.2.9",
-        note = "garb Cargo feature `rgb` is deprecated and queued for removal in 0.3.0; cast typed slices to `&[u8]` and use `garb::bytes` instead"
-    )
-)]
-#![cfg_attr(
-    all(feature = "imgref", not(feature = "experimental")),
-    deprecated(
-        since = "0.2.9",
-        note = "garb Cargo features `imgref` and `rgb` are deprecated and queued for removal in 0.3.0; use `garb::bytes::*_strided` instead"
-    )
-)]
-#![cfg_attr(
-    all(feature = "experimental", feature = "rgb"),
-    deprecated(
-        since = "0.2.9",
-        note = "garb Cargo features `experimental`, `rgb`, and `imgref` are deprecated and queued for removal in 0.3.0; depend on `garb` without those features"
-    )
-)]
 
 #[cfg(all(feature = "experimental", not(test)))]
 mod _deprecated_feature_experimental {
