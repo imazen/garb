@@ -33,7 +33,7 @@ assert_eq!(bgra, [128, 0, 255, 255]);
 
 Every function returns `Result<(), SizeError>` — no panics, no silent truncation —
 and ships a `_strided` companion for padded row layouts. *(Note: Cargo features `experimental`, `rgb`, and `imgref` are deprecated in `0.2.9`
-and queued for removal in `0.3.0`; prefer `garb::bytes` directly.)* For the full operation list, see the
+and queued for removal in `0.3.0`; prefer `garb::bytes` directly.)* See the [plain-English ELI5 guide](https://github.com/imazen/garb/blob/main/docs/eli5.md) or the
 [Function reference](#function-reference).
 
 ## What it does
