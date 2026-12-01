@@ -19,6 +19,7 @@ Prepared package version: **0.2.9**. Publication awaits README approval and rele
 
 ### Fixed
 
+- Preserve RGBA and BGRA channel order on big-endian hosts and return `PixelCountMismatch` when a packed conversion's destination size overflows (`cc8eae35`).
 - Gate x86 AVX2 module behind `all(target_arch = "x86_64", target_feature = "sse2")` so soft-float `x86_64-unknown-none` builds cleanly.
 - Unpremultiplying f32 RGBA now returns four positive zeros wherever alpha is either signed zero, including odd tails and strided rows.
 
