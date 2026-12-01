@@ -109,7 +109,10 @@ fn check_copy(
     if src_len == 0 || !src_len.is_multiple_of(src_bpp) {
         return Err(SizeError::NotPixelAligned);
     }
-    if dst_len < (src_len / src_bpp) * dst_bpp {
+    let required = (src_len / src_bpp)
+        .checked_mul(dst_bpp)
+        .ok_or(SizeError::PixelCountMismatch)?;
+    if dst_len < required {
         return Err(SizeError::PixelCountMismatch);
     }
     Ok(())
@@ -148,8 +151,9 @@ fn check_strided(
 // ===========================================================================
 
 #[inline(always)]
-fn swap_br_u32(v: u32) -> u32 {
-    (v & 0xFF00_FF00) | (v.rotate_left(16) & 0x00FF_00FF)
+fn swap_br_pixel(pixel: [u8; 4]) -> [u8; 4] {
+    let v = u32::from_le_bytes(pixel);
+    ((v & 0xFF00_FF00) | (v.rotate_left(16) & 0x00FF_00FF)).to_le_bytes()
 }
 
 // ===========================================================================

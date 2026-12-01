@@ -1,6 +1,6 @@
 use archmage::prelude::*;
 
-use super::swap_br_u32;
+use super::swap_br_pixel;
 
 // ===========================================================================
 // Core scalar row implementations
@@ -53,8 +53,7 @@ pub(super) fn bgra_to_rgb_row_scalar(_token: ScalarToken, src: &[u8], dst: &mut 
 
 pub(super) fn swap_br_row_scalar(_token: ScalarToken, row: &mut [u8]) {
     for px in row.as_chunks_mut::<4>().0 {
-        let v = u32::from_ne_bytes([px[0], px[1], px[2], px[3]]);
-        px.copy_from_slice(&swap_br_u32(v).to_ne_bytes());
+        *px = swap_br_pixel(*px);
     }
 }
 
@@ -65,8 +64,7 @@ pub(super) fn copy_swap_br_row_scalar(_token: ScalarToken, src: &[u8], dst: &mut
         .iter()
         .zip(dst.as_chunks_mut::<4>().0.iter_mut())
     {
-        let v = u32::from_ne_bytes([s[0], s[1], s[2], s[3]]);
-        d.copy_from_slice(&swap_br_u32(v).to_ne_bytes());
+        *d = swap_br_pixel(*s);
     }
 }
 
