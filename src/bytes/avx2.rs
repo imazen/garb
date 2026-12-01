@@ -1,6 +1,6 @@
 use archmage::prelude::*;
 
-use super::swap_br_u32;
+use super::swap_br_pixel;
 
 // ===========================================================================
 // SIMD constants
@@ -151,8 +151,7 @@ pub(super) fn swap_br_row_v3(_token: X64V3Token, row: &mut [u8]) {
         reason = "index counter exposes <8 bound to ScalarEvolution for branchless masked tail"
     )]
     for j in 0..rem_px.len() {
-        let v = u32::from_ne_bytes(rem_px[j]);
-        rem_px[j] = swap_br_u32(v).to_ne_bytes();
+        rem_px[j] = swap_br_pixel(rem_px[j]);
     }
 }
 
@@ -170,8 +169,7 @@ pub(super) fn copy_swap_br_row_v3(_token: X64V3Token, src: &[u8], dst: &mut [u8]
     let s_px = s_rem.as_chunks::<4>().0;
     let d_px = d_rem.as_chunks_mut::<4>().0;
     for (s, d) in s_px.iter().zip(d_px.iter_mut()) {
-        let v = u32::from_ne_bytes(*s);
-        *d = swap_br_u32(v).to_ne_bytes();
+        *d = swap_br_pixel(*s);
     }
 }
 

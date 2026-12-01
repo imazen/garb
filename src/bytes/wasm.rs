@@ -1,6 +1,6 @@
 use archmage::prelude::*;
 
-use super::swap_br_u32;
+use super::swap_br_pixel;
 
 // ===========================================================================
 // WASM SIMD128 — rite row implementations
@@ -15,8 +15,7 @@ pub(super) fn swap_br_row_wasm128(_token: Wasm128Token, row: &mut [u8]) {
         v128_store(chunk, i8x16_swizzle(v, mask));
     }
     for px in rem.as_chunks_mut::<4>().0 {
-        let v = u32::from_ne_bytes(*px);
-        *px = swap_br_u32(v).to_ne_bytes();
+        *px = swap_br_pixel(*px);
     }
 }
 
@@ -36,8 +35,7 @@ pub(super) fn copy_swap_br_row_wasm128(_token: Wasm128Token, src: &[u8], dst: &m
         .iter()
         .zip(d_rem.as_chunks_mut::<4>().0.iter_mut())
     {
-        let v = u32::from_ne_bytes(*s);
-        *d = swap_br_u32(v).to_ne_bytes();
+        *d = swap_br_pixel(*s);
     }
 }
 

@@ -1,6 +1,6 @@
 use archmage::prelude::*;
 
-use super::swap_br_u32;
+use super::swap_br_pixel;
 
 // ===========================================================================
 // ARM NEON — rite row implementations
@@ -83,8 +83,7 @@ pub(super) fn swap_br_row_neon(_token: NeonToken, row: &mut [u8]) {
     }
     let rem_px = rem.as_chunks_mut::<4>().0;
     for px in rem_px {
-        let v = u32::from_ne_bytes(*px);
-        *px = swap_br_u32(v).to_ne_bytes();
+        *px = swap_br_pixel(*px);
     }
 }
 
@@ -105,8 +104,7 @@ pub(super) fn copy_swap_br_row_neon(_token: NeonToken, src: &[u8], dst: &mut [u8
         .iter()
         .zip(d_rem.as_chunks_mut::<4>().0.iter_mut())
     {
-        let v = u32::from_ne_bytes(*s);
-        *d = swap_br_u32(v).to_ne_bytes();
+        *d = swap_br_pixel(*s);
     }
 }
 
@@ -120,8 +118,8 @@ pub(super) fn fill_alpha_row_neon(_token: NeonToken, row: &mut [u8]) {
         vst1q_u8(chunk, vorrq_u8(v, alpha));
     }
     for px in rem.as_chunks_mut::<4>().0 {
-        let v = u32::from_ne_bytes(*px);
-        *px = (v | 0xFF00_0000).to_ne_bytes();
+        let v = u32::from_le_bytes(*px);
+        *px = (v | 0xFF00_0000).to_le_bytes();
     }
 }
 
@@ -152,7 +150,7 @@ pub(super) fn gray_to_4bpp_row_neon(_token: NeonToken, src: &[u8], dst: &mut [u8
     }
     for (&v, d) in s_rem.iter().zip(d_rem.as_chunks_mut::<4>().0.iter_mut()) {
         let g = v as u32;
-        *d = (g | (g << 8) | (g << 16) | 0xFF00_0000).to_ne_bytes();
+        *d = (g | (g << 8) | (g << 16) | 0xFF00_0000).to_le_bytes();
     }
 }
 
@@ -182,7 +180,7 @@ pub(super) fn gray_alpha_to_4bpp_row_neon(_token: NeonToken, src: &[u8], dst: &m
         .zip(d_rem.as_chunks_mut::<4>().0.iter_mut())
     {
         let g = ga[0] as u32;
-        *d = (g | (g << 8) | (g << 16) | ((ga[1] as u32) << 24)).to_ne_bytes();
+        *d = (g | (g << 8) | (g << 16) | ((ga[1] as u32) << 24)).to_le_bytes();
     }
 }
 
