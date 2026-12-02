@@ -1,10 +1,8 @@
 # garb benchmarks
 
 This directory holds committed benchmark runs for garb's conversion kernels.
-Every result is reproducible from this file alone: the environment, the exact
-command, and the contenders are recorded below. No number here is hand-edited —
-the `.log` files are raw harness output and the `.meta` files carry the commit,
-host, date, and command for each run.
+The `.log` files contain raw harness output. The `.meta` files record the
+commit, host, date, and command for each run.
 
 This directory is excluded from the published crate (`exclude` in `Cargo.toml`),
 so it lives on GitHub only.
@@ -19,21 +17,18 @@ pin: the comparison is garb-SIMD vs compiler-autovec of the same operation.
 
 | Bench | Harness | Covers |
 |-------|---------|--------|
-| `benches/swizzle.rs` | criterion 0.8 | RGBA↔BGRA, RGB↔BGR, channel expand/strip, fill-alpha — the core `garb::bytes` API. Source of the per-platform tables in the top-level README. |
-| `benches/deinterleave.rs` | zenbench 0.1.7 | `garb::deinterleave` (`experimental`): packed RGB(A) ⇄ f32 planes, plus dispatch-cadence and chunk-size studies. |
+| `benches/swizzle.rs` | Criterion 0.8 | Channel swaps, expansion and stripping, alpha fill, weighted luma, and optional packed formats. |
+| `benches/kernel_tiers.rs` | zenbench | Cross-layout and grayscale conversions by dispatch tier. |
 
 ## Environment
 
 - **Local host** (the committed `.meta` files): AMD Ryzen 9 7950X (Zen 4,
   water-cooled, 128 GB DDR5), Linux.
-- **Cross-platform** (`bench.yml` matrix): Linux x86_64 / aarch64, macOS
-  aarch64 / x86_64, Windows x86_64 / aarch64, plus WASM SIMD128 under wasmtime
-  and aarch64 under QEMU.
+- **Native runners** (`bench.yml`). Linux x86_64 and aarch64, macOS aarch64,
+  and Windows x86_64 and aarch64. The WASM SIMD128 benchmark uses Wasmtime.
 - **Build:** release/bench profile, **without** `-C target-cpu=native`. Runtime
   SIMD dispatch (archmage `cpuid` on x86-64, compile-time NEON/SIMD128 elsewhere)
-  is what ships, so that is what is timed. The `bench.yml` workflow also runs a
-  separate, clearly-labelled `target-cpu=native` job for reference; the headline
-  numbers are from the non-native matrix.
+  is what ships, so that is what is timed.
 - **Threading:** single-threaded. garb's kernels carry no internal threading;
   each call processes the buffer on the calling thread.
 - **IO:** excluded. Both harnesses allocate and fill input buffers before the
@@ -44,17 +39,13 @@ pin: the comparison is garb-SIMD vs compiler-autovec of the same operation.
 
 ```sh
 git clone https://github.com/imazen/garb && cd garb
-git checkout <commit>      # see the .meta file for the commit each run used
-
-# Core swizzle/expand/strip benchmarks (the README per-platform tables):
 cargo bench --bench swizzle -- --noplot
-
-# Deinterleave (experimental) benchmarks:
-cargo bench --bench deinterleave --features experimental
+cargo bench --bench kernel_tiers
 ```
 
-For a specific zenbench group, append `-- --group="<name>"` (e.g.
-`--group="rgb24_to_planes_f32"`), as recorded in the relevant `.meta`.
+For a historical deinterleave run, check out the commit recorded in its
+`.meta` file and use the command listed there. Garb 0.3 removed the
+deinterleave API and its benchmark target.
 
 ## Committed runs
 

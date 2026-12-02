@@ -417,13 +417,12 @@ dependencies = [
 
 [[package]]
 name = "garb"
-version = "0.2.9"
+version = "0.3.0"
 dependencies = [
  "archmage",
  "bytemuck",
  "criterion",
  "imgref",
- "magetypes",
  "pastey",
  "rgb",
  "zenbench",
@@ -526,16 +525,6 @@ name = "linux-raw-sys"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
-
-[[package]]
-name = "magetypes"
-version = "0.9.33"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c97530899f0a93eebffd5e8a9ce8e733e35236e7349ada63ad4126142014bf45"
-dependencies = [
- "archmage",
- "rustversion",
-]
 
 [[package]]
 name = "memchr"

@@ -255,7 +255,7 @@ pub fn rgba_to_bgr_buf(src: &[Rgba<u8>], dst: &mut [Bgr<u8>]) -> Result<(), Size
 }
 
 // ===========================================================================
-// Experimental (feature = "experimental")
+// Gray layout and weighted luma
 // ===========================================================================
 
 mod sample_ops {
@@ -264,7 +264,7 @@ mod sample_ops {
     use super::*;
 
     // -----------------------------------------------------------------------
-    // Trait impls for experimental conversions
+    // Trait impls for gray layout conversions
     // -----------------------------------------------------------------------
 
     impl_convert_to!(Gray<u8>, Rgb<u8>, crate::bytes::gray_to_rgb);
@@ -423,74 +423,6 @@ mod sample_ops {
     #[inline(always)]
     pub fn bgra_to_gray_buf(src: &[Bgra<u8>], dst: &mut [Gray<u8>]) -> Result<(), SizeError> {
         bgra_to_gray_bt709_buf(src, dst)
-    }
-
-    // -----------------------------------------------------------------------
-    // f32 alpha premultiplication (not convertible to trait pairs)
-    // -----------------------------------------------------------------------
-
-    /// Premultiply alpha for `&mut [Rgba<f32>]` in-place.
-    ///
-    /// Empty input is a no-op (no panic).
-    #[deprecated(
-        since = "0.2.9",
-        note = "scheduled for removal in garb 0.3.0; use zenpixels-convert"
-    )]
-    #[cfg(feature = "experimental")]
-    pub fn premultiply_rgba_f32(pixels: &mut [Rgba<f32>]) {
-        if pixels.is_empty() {
-            return;
-        }
-        let bytes: &mut [u8] = bytemuck::cast_slice_mut(pixels);
-        crate::bytes::premultiply_alpha_f32(bytes).expect("typed slice is always valid");
-    }
-
-    /// Premultiply alpha, copying from `&[Rgba<f32>]` to `&mut [Rgba<f32>]`.
-    #[deprecated(
-        since = "0.2.9",
-        note = "scheduled for removal in garb 0.3.0; use zenpixels-convert"
-    )]
-    #[cfg(feature = "experimental")]
-    pub fn premultiply_rgba_f32_buf(
-        src: &[Rgba<f32>],
-        dst: &mut [Rgba<f32>],
-    ) -> Result<(), SizeError> {
-        crate::bytes::premultiply_alpha_f32_copy(
-            bytemuck::cast_slice(src),
-            bytemuck::cast_slice_mut(dst),
-        )
-    }
-
-    /// Unpremultiply alpha for `&mut [Rgba<f32>]` in-place.
-    ///
-    /// Empty input is a no-op (no panic).
-    #[deprecated(
-        since = "0.2.9",
-        note = "scheduled for removal in garb 0.3.0; use zenpixels-convert"
-    )]
-    #[cfg(feature = "experimental")]
-    pub fn unpremultiply_rgba_f32(pixels: &mut [Rgba<f32>]) {
-        if pixels.is_empty() {
-            return;
-        }
-        let bytes: &mut [u8] = bytemuck::cast_slice_mut(pixels);
-        crate::bytes::unpremultiply_alpha_f32(bytes).expect("typed slice is always valid");
-    }
-
-    /// Unpremultiply alpha, copying from `&[Rgba<f32>]` to `&mut [Rgba<f32>]`.
-    #[deprecated(
-        since = "0.2.9",
-        note = "scheduled for removal in garb 0.3.0; use zenpixels-convert"
-    )]
-    #[cfg(feature = "experimental")]
-    pub fn unpremultiply_rgba_f32_buf(
-        src: &[Rgba<f32>],
-        dst: &mut [Rgba<f32>],
-    ) -> Result<(), SizeError> {
-        crate::bytes::unpremultiply_alpha_f32_copy(
-            bytemuck::cast_slice(src),
-            bytemuck::cast_slice_mut(dst),
-        )
     }
 }
 pub use sample_ops::*;
