@@ -23,17 +23,17 @@
 
 ### Fixed
 
-- Preserve RGBA and BGRA channel order on big-endian hosts and return `PixelCountMismatch` when a packed conversion's destination size overflows (`cc8eae35`).
+- Preserve RGBA and BGRA channel order on big-endian hosts and return `PixelCountMismatch` when a packed conversion's destination size overflows (`9089c96a`).
 - Gate x86 AVX2 module behind `all(target_arch = "x86_64", target_feature = "sse2")` so soft-float `x86_64-unknown-none` builds cleanly.
 - Unpremultiplying f32 RGBA now returns four positive zeros wherever alpha is either signed zero, including odd tails and strided rows.
 
-- Declare the precision-policy example's `experimental` feature requirement so no-default CI builds the library/tests without unavailable grayscale example APIs (`9ec9fa71`).
+- Declare the precision-policy example's `experimental` feature requirement so no-default CI builds the library/tests without unavailable grayscale example APIs (`b6428c20`).
 
 - RGB565/RGBA4444 compression rounds the full-range u8 value to nearest rather than dividing by 256. This corrects 15/31/7 of 256 channel values at 5/6/4-bit precision; bit-replicating expansion and exact packed round trips are preserved.
 
-- f32 to u8/u16 widens before scaling to avoid double rounding below half-code thresholds; clamps and NaN-to-zero behavior are preserved (`4310dda3`).
+- f32 to u8/u16 widens before scaling to avoid double rounding below half-code thresholds; clamps and NaN-to-zero behavior are preserved (`70db9292`).
 
-- `convert_u16_to_u8` rounds to nearest `(v + 128) / 257`; 127 of 65,536 inputs now increase by one (`ecf6c6b3`). Scalar, AVX2 and NEON use the same mapping.
+- `convert_u16_to_u8` rounds to nearest `(v + 128) / 257`; 127 of 65,536 inputs now increase by one (`6cd4b6d8`). Scalar, AVX2 and NEON use the same mapping.
 
 ### Changed
 
@@ -46,8 +46,8 @@
 
 - `convert_u8_to_f32` and `convert_u16_to_f32` are correctly rounded at every tier and position: the AVX2 and NEON bodies add one FMA correction to the reciprocal multiply, so they give the same bits as the division in tails and the scalar tier. Body values can change by 1 ULP.
 - Admit archmage 0.9.31-beta.2 for crates that use `#[attune]`; 234 tests pass with `--all-features` on that version. Replace the cap with the stable floor before publishing.
-- Optional packed/NEON/WASM byte loops use equivalent array chunks (`b723fb2a`); benchmark groups follow their experimental feature and active macOS CI uses ARM64 (`11607925`). Default/experimental benchmark checks, strict full/minimal lint and all 222 library tests pass.
-- Admit archmage 0.9.31-beta.1 while retaining the stable floor (`5d32c69f`). Byte conversion loops use equivalent array-chunk iterators; formatting, strict library lint and default library tests pass (`309647b6`).
+- Optional packed/NEON/WASM byte loops use equivalent array chunks (`2bc509a1`); benchmark groups follow their experimental feature and active macOS CI uses ARM64 (`4ec54a01`). Default/experimental benchmark checks, strict full/minimal lint and all 222 library tests pass.
+- Admit archmage 0.9.31-beta.1 while retaining the stable floor (`ec8c20eb`). Byte conversion loops use equivalent array-chunk iterators; formatting, strict library lint and default library tests pass (`523f287c`).
 
 - `bytemuck` 1.25.0 → 1.25.2 and `imgref` 1.12.0 → 1.12.3, plus a full transitive
   lockfile refresh. **Verified byte-identical:** every one of garb's 44 two-buffer
@@ -101,7 +101,7 @@
 ### Resolved historical issue
 
 - The scalar/SIMD normalization discrepancy recorded in July is fixed by
-  corrected reciprocal multiplication (`605276d7`). Exhaustive u8/u16 input
+  corrected reciprocal multiplication (`ea1d5545`). Exhaustive u8/u16 input
   and row/tier checks match rounded division. The earlier 126/256 u8 count
   described that older implementation, not the 0.2.8 release comparison;
   the released 0.2.8 comparison changes 126/256 u8 values and 512/65536 u16
@@ -186,7 +186,7 @@ Tracking: imazen/garb#7
     planes. AVX2 path uses 6×vpshufb + 3×vpor + 3×vpmovzxbd + 3×vcvtdq2ps
     per 8-pixel chunk in place of the 21-vpinsrb scatter LLVM produces
     for the naïve loop. NEON path uses `vld3q_u8` hardware structure-load
-    (16-pixel chunks). (`a4fd62d` — feat, `f12c51c` — aarch64 fix)
+    (16-pixel chunks). (`a4fd62d` — feat, `cbe2587` — aarch64 fix)
   - `rgb48_to_planes_f32(&[u16], &mut [f32]; 3)` — same shape for u16
     sources. `vld3q_u16` on NEON.
   - `rgb_f32_to_planes_f32` / `rgba_f32_to_planes_f32` — f32 RGB(A)
@@ -208,7 +208,7 @@ Tracking: imazen/garb#7
   - `rgb48_chunk8_to_planes_scalar(&[u16; 24]) -> ([f32; 8]; 3)`
   These are the hooks zenanalyze's `#[magetypes]`-decorated tier1 kernels
   use to replace the inline scatter without adding raw intrinsics in
-  zenanalyze (which forbids `unsafe_code`). (`58c1cd7`)
+  zenanalyze (which forbids `unsafe_code`). (`84894ff`)
 - `benches/deinterleave.rs` (zenbench harness) sweeping 256 px → 16 MP
   across cache tiers, plus a dispatch-cadence group that quantifies
   per-call `#[arcane]` overhead at ~9 ns/call (breakeven at ~128 px).
@@ -252,13 +252,13 @@ Tracking: imazen/garb#7
   `[0, 1023]`; 2-bit alpha is expanded by bit replication per the
   graphics-API convention. Transfer functions are not applied — chain with
   `linear-srgb` for PQ/HLG. (PR [#3](https://github.com/imazen/garb/pull/3),
-  squashed as `18b9f18`)
+  squashed as `4f3c863`)
 - `#[autoversion]` wrappers on the new RGBA1010102 pack/unpack hot loops so
   they participate in archmage's runtime SIMD dispatch alongside the rest of
-  the experimental surface. (`18b9f18`)
+  the experimental surface. (`4f3c863`)
 - README and `bytes::packed_1010102` module docs document the new functions,
   the graphics-API layout match, and the alpha bit-replication convention.
-  (`18b9f18`)
+  (`4f3c863`)
 
 ### Changed
 
