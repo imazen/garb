@@ -7,86 +7,105 @@ use archmage::incant;
 // ===========================================================================
 
 macro_rules! luma_api {
-(
-    $matrix:ident, $r:expr, $g:expr, $b:expr,
-    $doc_matrix:expr
-) => {
-    paste::paste! {
+    (
+        $r:expr, $g:expr, $b:expr, $doc_matrix:literal;
+        $rgb:ident, $rgb_impl:ident, $rgb_strided:ident;
+        $bgr:ident, $bgr_impl:ident, $bgr_strided:ident;
+        $rgba:ident, $rgba_impl:ident, $rgba_strided:ident;
+        $bgra:ident, $bgra_impl:ident, $bgra_strided:ident;
+    ) => {
         #[doc = concat!("RGB (3 bytes/px) → Gray (1 byte/px) using ", $doc_matrix, " luma weights [", stringify!($r), ", ", stringify!($g), ", ", stringify!($b), "].")]
-        pub fn [<rgb_to_gray_ $matrix>](src: &[u8], dst: &mut [u8]) -> Result<(), SizeError> {
+        pub fn $rgb(src: &[u8], dst: &mut [u8]) -> Result<(), SizeError> {
             check_copy(src.len(), 3, dst.len(), 1)?;
-            incant!([<rgb_to_gray_ $matrix _impl>](src, dst), [v3, scalar]);
+            incant!($rgb_impl(src, dst), [v3, scalar]);
             Ok(())
         }
 
         #[doc = concat!("BGR (3 bytes/px) → Gray (1 byte/px) using ", $doc_matrix, " luma weights.")]
-        pub fn [<bgr_to_gray_ $matrix>](src: &[u8], dst: &mut [u8]) -> Result<(), SizeError> {
+        pub fn $bgr(src: &[u8], dst: &mut [u8]) -> Result<(), SizeError> {
             check_copy(src.len(), 3, dst.len(), 1)?;
-            incant!([<bgr_to_gray_ $matrix _impl>](src, dst), [v3, scalar]);
+            incant!($bgr_impl(src, dst), [v3, scalar]);
             Ok(())
         }
 
         #[doc = concat!("RGBA (4 bytes/px) → Gray (1 byte/px) using ", $doc_matrix, " luma weights. Alpha ignored.")]
-        pub fn [<rgba_to_gray_ $matrix>](src: &[u8], dst: &mut [u8]) -> Result<(), SizeError> {
+        pub fn $rgba(src: &[u8], dst: &mut [u8]) -> Result<(), SizeError> {
             check_copy(src.len(), 4, dst.len(), 1)?;
-            incant!([<rgba_to_gray_ $matrix _impl>](src, dst), [v3, scalar]);
+            incant!($rgba_impl(src, dst), [v3, scalar]);
             Ok(())
         }
 
         #[doc = concat!("BGRA (4 bytes/px) → Gray (1 byte/px) using ", $doc_matrix, " luma weights. Alpha ignored.")]
-        pub fn [<bgra_to_gray_ $matrix>](src: &[u8], dst: &mut [u8]) -> Result<(), SizeError> {
+        pub fn $bgra(src: &[u8], dst: &mut [u8]) -> Result<(), SizeError> {
             check_copy(src.len(), 4, dst.len(), 1)?;
-            incant!([<bgra_to_gray_ $matrix _impl>](src, dst), [v3, scalar]);
+            incant!($bgra_impl(src, dst), [v3, scalar]);
             Ok(())
         }
 
         // Strided variants
         #[doc = concat!("RGB → Gray ", $doc_matrix, " between strided buffers.")]
-        pub fn [<rgb_to_gray_ $matrix _strided>](
+        pub fn $rgb_strided(
             src: &[u8], dst: &mut [u8], width: usize, height: usize, src_stride: usize, dst_stride: usize,
         ) -> Result<(), SizeError> {
             check_strided(src.len(), width, height, src_stride, 3)?;
             check_strided(dst.len(), width, height, dst_stride, 1)?;
-            incant!([<rgb_to_gray_ $matrix _strided>](src, dst, width, height, src_stride, dst_stride), [v3, scalar]);
+            incant!($rgb_strided(src, dst, width, height, src_stride, dst_stride), [v3, scalar]);
             Ok(())
         }
 
         #[doc = concat!("BGR → Gray ", $doc_matrix, " between strided buffers.")]
-        pub fn [<bgr_to_gray_ $matrix _strided>](
+        pub fn $bgr_strided(
             src: &[u8], dst: &mut [u8], width: usize, height: usize, src_stride: usize, dst_stride: usize,
         ) -> Result<(), SizeError> {
             check_strided(src.len(), width, height, src_stride, 3)?;
             check_strided(dst.len(), width, height, dst_stride, 1)?;
-            incant!([<bgr_to_gray_ $matrix _strided>](src, dst, width, height, src_stride, dst_stride), [v3, scalar]);
+            incant!($bgr_strided(src, dst, width, height, src_stride, dst_stride), [v3, scalar]);
             Ok(())
         }
 
         #[doc = concat!("RGBA → Gray ", $doc_matrix, " between strided buffers.")]
-        pub fn [<rgba_to_gray_ $matrix _strided>](
+        pub fn $rgba_strided(
             src: &[u8], dst: &mut [u8], width: usize, height: usize, src_stride: usize, dst_stride: usize,
         ) -> Result<(), SizeError> {
             check_strided(src.len(), width, height, src_stride, 4)?;
             check_strided(dst.len(), width, height, dst_stride, 1)?;
-            incant!([<rgba_to_gray_ $matrix _strided>](src, dst, width, height, src_stride, dst_stride), [v3, scalar]);
+            incant!($rgba_strided(src, dst, width, height, src_stride, dst_stride), [v3, scalar]);
             Ok(())
         }
 
         #[doc = concat!("BGRA → Gray ", $doc_matrix, " between strided buffers.")]
-        pub fn [<bgra_to_gray_ $matrix _strided>](
+        pub fn $bgra_strided(
             src: &[u8], dst: &mut [u8], width: usize, height: usize, src_stride: usize, dst_stride: usize,
         ) -> Result<(), SizeError> {
             check_strided(src.len(), width, height, src_stride, 4)?;
             check_strided(dst.len(), width, height, dst_stride, 1)?;
-            incant!([<bgra_to_gray_ $matrix _strided>](src, dst, width, height, src_stride, dst_stride), [v3, scalar]);
+            incant!($bgra_strided(src, dst, width, height, src_stride, dst_stride), [v3, scalar]);
             Ok(())
         }
-    }
-};
+    };
 }
 
-luma_api!(bt709, 54, 183, 19, "BT.709");
-luma_api!(bt601, 77, 150, 29, "BT.601");
-luma_api!(bt2020, 67, 174, 15, "BT.2020");
+luma_api!(
+    54, 183, 19, "BT.709";
+    rgb_to_gray_bt709, rgb_to_gray_bt709_impl, rgb_to_gray_bt709_strided;
+    bgr_to_gray_bt709, bgr_to_gray_bt709_impl, bgr_to_gray_bt709_strided;
+    rgba_to_gray_bt709, rgba_to_gray_bt709_impl, rgba_to_gray_bt709_strided;
+    bgra_to_gray_bt709, bgra_to_gray_bt709_impl, bgra_to_gray_bt709_strided;
+);
+luma_api!(
+    77, 150, 29, "BT.601";
+    rgb_to_gray_bt601, rgb_to_gray_bt601_impl, rgb_to_gray_bt601_strided;
+    bgr_to_gray_bt601, bgr_to_gray_bt601_impl, bgr_to_gray_bt601_strided;
+    rgba_to_gray_bt601, rgba_to_gray_bt601_impl, rgba_to_gray_bt601_strided;
+    bgra_to_gray_bt601, bgra_to_gray_bt601_impl, bgra_to_gray_bt601_strided;
+);
+luma_api!(
+    67, 174, 15, "BT.2020";
+    rgb_to_gray_bt2020, rgb_to_gray_bt2020_impl, rgb_to_gray_bt2020_strided;
+    bgr_to_gray_bt2020, bgr_to_gray_bt2020_impl, bgr_to_gray_bt2020_strided;
+    rgba_to_gray_bt2020, rgba_to_gray_bt2020_impl, rgba_to_gray_bt2020_strided;
+    bgra_to_gray_bt2020, bgra_to_gray_bt2020_impl, bgra_to_gray_bt2020_strided;
+);
 
 /// Alias: `rgb_to_gray` defaults to BT.709.
 #[inline(always)]

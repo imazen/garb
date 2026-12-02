@@ -363,59 +363,81 @@ mod sample_ops {
     // -----------------------------------------------------------------------
 
     macro_rules! luma_imgref {
-    ($matrix:ident, $doc_matrix:expr) => {
-        paste::paste! {
+        (
+            $doc_matrix:literal;
+            $rgb_img:ident, $rgb:ident;
+            $bgr_img:ident, $bgr:ident;
+            $rgba_img:ident, $rgba:ident;
+            $bgra_img:ident, $bgra:ident;
+        ) => {
             #[doc = concat!("Convert `ImgRef<Rgb<u8>>` to `ImgRefMut<Gray<u8>>` using ", $doc_matrix, " luma.")]
-            pub fn [<convert_rgb_to_gray_ $matrix>](
+            pub fn $rgb_img(
                 src: ImgRef<'_, Rgb<u8>>,
                 mut dst: ImgRefMut<'_, Gray<u8>>,
             ) -> Result<(), SizeError> {
                 check_dims(src.width(), src.height(), dst.width(), dst.height())?;
                 for (s, d) in src.rows().zip(dst.rows_mut()) {
-                    crate::bytes::[<rgb_to_gray_ $matrix>](bytemuck::cast_slice(s), bytemuck::cast_slice_mut(d))?;
+                    crate::bytes::$rgb(bytemuck::cast_slice(s), bytemuck::cast_slice_mut(d))?;
                 }
                 Ok(())
             }
             #[doc = concat!("Convert `ImgRef<Bgr<u8>>` to `ImgRefMut<Gray<u8>>` using ", $doc_matrix, " luma.")]
-            pub fn [<convert_bgr_to_gray_ $matrix>](
+            pub fn $bgr_img(
                 src: ImgRef<'_, Bgr<u8>>,
                 mut dst: ImgRefMut<'_, Gray<u8>>,
             ) -> Result<(), SizeError> {
                 check_dims(src.width(), src.height(), dst.width(), dst.height())?;
                 for (s, d) in src.rows().zip(dst.rows_mut()) {
-                    crate::bytes::[<bgr_to_gray_ $matrix>](bytemuck::cast_slice(s), bytemuck::cast_slice_mut(d))?;
+                    crate::bytes::$bgr(bytemuck::cast_slice(s), bytemuck::cast_slice_mut(d))?;
                 }
                 Ok(())
             }
             #[doc = concat!("Convert `ImgRef<Rgba<u8>>` to `ImgRefMut<Gray<u8>>` using ", $doc_matrix, " luma.")]
-            pub fn [<convert_rgba_to_gray_ $matrix>](
+            pub fn $rgba_img(
                 src: ImgRef<'_, Rgba<u8>>,
                 mut dst: ImgRefMut<'_, Gray<u8>>,
             ) -> Result<(), SizeError> {
                 check_dims(src.width(), src.height(), dst.width(), dst.height())?;
                 for (s, d) in src.rows().zip(dst.rows_mut()) {
-                    crate::bytes::[<rgba_to_gray_ $matrix>](bytemuck::cast_slice(s), bytemuck::cast_slice_mut(d))?;
+                    crate::bytes::$rgba(bytemuck::cast_slice(s), bytemuck::cast_slice_mut(d))?;
                 }
                 Ok(())
             }
             #[doc = concat!("Convert `ImgRef<Bgra<u8>>` to `ImgRefMut<Gray<u8>>` using ", $doc_matrix, " luma.")]
-            pub fn [<convert_bgra_to_gray_ $matrix>](
+            pub fn $bgra_img(
                 src: ImgRef<'_, Bgra<u8>>,
                 mut dst: ImgRefMut<'_, Gray<u8>>,
             ) -> Result<(), SizeError> {
                 check_dims(src.width(), src.height(), dst.width(), dst.height())?;
                 for (s, d) in src.rows().zip(dst.rows_mut()) {
-                    crate::bytes::[<bgra_to_gray_ $matrix>](bytemuck::cast_slice(s), bytemuck::cast_slice_mut(d))?;
+                    crate::bytes::$bgra(bytemuck::cast_slice(s), bytemuck::cast_slice_mut(d))?;
                 }
                 Ok(())
             }
-        }
-    };
-}
+        };
+    }
 
-    luma_imgref!(bt709, "BT.709");
-    luma_imgref!(bt601, "BT.601");
-    luma_imgref!(bt2020, "BT.2020");
+    luma_imgref!(
+        "BT.709";
+        convert_rgb_to_gray_bt709, rgb_to_gray_bt709;
+        convert_bgr_to_gray_bt709, bgr_to_gray_bt709;
+        convert_rgba_to_gray_bt709, rgba_to_gray_bt709;
+        convert_bgra_to_gray_bt709, bgra_to_gray_bt709;
+    );
+    luma_imgref!(
+        "BT.601";
+        convert_rgb_to_gray_bt601, rgb_to_gray_bt601;
+        convert_bgr_to_gray_bt601, bgr_to_gray_bt601;
+        convert_rgba_to_gray_bt601, rgba_to_gray_bt601;
+        convert_bgra_to_gray_bt601, bgra_to_gray_bt601;
+    );
+    luma_imgref!(
+        "BT.2020";
+        convert_rgb_to_gray_bt2020, rgb_to_gray_bt2020;
+        convert_bgr_to_gray_bt2020, bgr_to_gray_bt2020;
+        convert_rgba_to_gray_bt2020, rgba_to_gray_bt2020;
+        convert_bgra_to_gray_bt2020, bgra_to_gray_bt2020;
+    );
 
     /// Default: RGB → Gray uses BT.709.
     #[inline(always)]
