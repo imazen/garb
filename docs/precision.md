@@ -30,6 +30,6 @@ scale to full-range u16. Its alpha expands to 0/341/682/1023 and narrows to
 nearest. These are format policies, distinct from generic depth conversion.
 
 Consumers can see changed normalized f32 bits and corrected narrowing bytes.
-Review output digests when upgrading. Depth APIs retain their existing
-`experimental` gate; this review adds no public API. An inventory finding no
-workspace callers does not authorize removal of an existing public function.
+Review output digests when upgrading. In 0.2.9, integer depth conversion
+is available in every build. Float depth APIs still require `experimental`
+and are deprecated for removal in 0.3.0.

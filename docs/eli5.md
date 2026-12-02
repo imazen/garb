@@ -44,11 +44,12 @@ rgb_to_bgra_strided(&src, &mut dst, width, height, src_stride, dst_stride)?;
 
 ---
 
-## 3. What `garb` does NOT do (and what is deprecated in `0.2.9`)
+## 3. Integer operations and optional formats
 
-- `garb` is purely **byte-level channel plumbing** — it never applies sRGB/PQ/HLG transfer curves, color matrices, or color management.
-  - Need transfer curves (`sRGB` / `gamma` / `PQ` / `HLG`)? Chain with **`linear-srgb`**.
-  - Need full image buffers, color spaces, float depth conversion, alpha premultiplication, or weighted grayscale? Use **`zenpixels-convert`**.
-- **Deprecated features in `0.2.9` (queued for removal in `0.3.0`):**
-  - `experimental` (packed 565/4444/1010102, `f32` depth/premul, weighted `*_to_gray`, `garb::deinterleave`), `rgb` (`garb::typed_rgb`), and `imgref` (`garb::imgref`) emit deprecation warnings when enabled.
-  - New code should depend on `garb = "0.2.9"` with default features (`std`, or `default-features = false` for `no_std`) and call `garb::bytes::*` directly.
+- Use `garb::bytes` for integer depth, weighted grayscale, and u8 alpha
+  premultiplication. These operations retain the input transfer encoding.
+- Enable `experimental` for RGB565, RGBA4444, or RGBA1010102 packing. Enable
+  `rgb` or `imgref` for the respective typed wrappers.
+- Use `linear-srgb` for transfer curves or `zenpixels-convert` for color-managed
+  conversion. In 0.2.9, the f32 depth and alpha operations and the
+  `garb::deinterleave` module are deprecated for removal in 0.3.0.
