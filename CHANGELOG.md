@@ -1,8 +1,6 @@
 # Changelog
 
-## [Unreleased]
-
-Prepared package version: **0.2.9**. Publication awaits README approval and release gates.
+## [0.2.9] - 2026-12-01
 
 ### Deprecated
 
