@@ -691,9 +691,8 @@ pub(super) fn gray_alpha_to_4bpp_alpha_first_strided_scalar(
 // Experimental: depth, gray layout, luma, premul (feature = "experimental")
 // ===========================================================================
 
-#[cfg(feature = "experimental")]
 #[cfg_attr(target_arch = "x86", allow(unused_imports))]
-mod experimental {
+mod sample_ops {
     use archmage::prelude::*;
 
     // -----------------------------------------------------------------------
@@ -719,6 +718,7 @@ mod experimental {
             *d = ((v as u32 + 128) / 257) as u8;
         }
     }
+    #[cfg(feature = "experimental")]
     pub(in crate::bytes) fn convert_u8_to_f32_row_scalar(
         _t: ScalarToken,
         src: &[u8],
@@ -728,6 +728,7 @@ mod experimental {
             d.copy_from_slice(&(*s as f32 * (1.0 / 255.0)).to_ne_bytes());
         }
     }
+    #[cfg(feature = "experimental")]
     pub(in crate::bytes) fn convert_f32_to_u8_row_scalar(
         _t: ScalarToken,
         src: &[u8],
@@ -740,6 +741,7 @@ mod experimental {
             >(v.clamp(0.0, 1.0) * 255.0);
         }
     }
+    #[cfg(feature = "experimental")]
     pub(in crate::bytes) fn convert_u16_to_f32_row_scalar(
         _t: ScalarToken,
         src: &[u8],
@@ -755,6 +757,7 @@ mod experimental {
             d.copy_from_slice(&(v as f32 * (1.0 / 65535.0)).to_ne_bytes());
         }
     }
+    #[cfg(feature = "experimental")]
     pub(in crate::bytes) fn convert_f32_to_u16_row_scalar(
         _t: ScalarToken,
         src: &[u8],
@@ -783,15 +786,19 @@ mod experimental {
     pub(in crate::bytes) fn convert_u16_to_u8_impl_scalar(t: ScalarToken, s: &[u8], d: &mut [u8]) {
         convert_u16_to_u8_row_scalar(t, s, d);
     }
+    #[cfg(feature = "experimental")]
     pub(in crate::bytes) fn convert_u8_to_f32_impl_scalar(t: ScalarToken, s: &[u8], d: &mut [u8]) {
         convert_u8_to_f32_row_scalar(t, s, d);
     }
+    #[cfg(feature = "experimental")]
     pub(in crate::bytes) fn convert_f32_to_u8_impl_scalar(t: ScalarToken, s: &[u8], d: &mut [u8]) {
         convert_f32_to_u8_row_scalar(t, s, d);
     }
+    #[cfg(feature = "experimental")]
     pub(in crate::bytes) fn convert_u16_to_f32_impl_scalar(t: ScalarToken, s: &[u8], d: &mut [u8]) {
         convert_u16_to_f32_row_scalar(t, s, d);
     }
+    #[cfg(feature = "experimental")]
     pub(in crate::bytes) fn convert_f32_to_u16_impl_scalar(t: ScalarToken, s: &[u8], d: &mut [u8]) {
         convert_f32_to_u16_row_scalar(t, s, d);
     }
@@ -823,6 +830,7 @@ mod experimental {
             convert_u16_to_u8_row_scalar(t, &src[y * ss..][..w * 2], &mut dst[y * ds..][..w]);
         }
     }
+    #[cfg(feature = "experimental")]
     pub(in crate::bytes) fn convert_u8_to_f32_strided_scalar(
         t: ScalarToken,
         src: &[u8],
@@ -836,6 +844,7 @@ mod experimental {
             convert_u8_to_f32_row_scalar(t, &src[y * ss..][..w], &mut dst[y * ds..][..w * 4]);
         }
     }
+    #[cfg(feature = "experimental")]
     pub(in crate::bytes) fn convert_f32_to_u8_strided_scalar(
         t: ScalarToken,
         src: &[u8],
@@ -849,6 +858,7 @@ mod experimental {
             convert_f32_to_u8_row_scalar(t, &src[y * ss..][..w * 4], &mut dst[y * ds..][..w]);
         }
     }
+    #[cfg(feature = "experimental")]
     pub(in crate::bytes) fn convert_u16_to_f32_strided_scalar(
         t: ScalarToken,
         src: &[u8],
@@ -862,6 +872,7 @@ mod experimental {
             convert_u16_to_f32_row_scalar(t, &src[y * ss..][..w * 2], &mut dst[y * ds..][..w * 4]);
         }
     }
+    #[cfg(feature = "experimental")]
     pub(in crate::bytes) fn convert_f32_to_u16_strided_scalar(
         t: ScalarToken,
         src: &[u8],
@@ -1105,6 +1116,7 @@ mod experimental {
     // f32 alpha premultiplication
     // -----------------------------------------------------------------------
 
+    #[cfg(feature = "experimental")]
     pub(in crate::bytes) fn premul_f32_row_scalar(_t: ScalarToken, buf: &mut [u8]) {
         for px in buf.as_chunks_mut::<16>().0.iter_mut() {
             let r = f32::from_ne_bytes([px[0], px[1], px[2], px[3]]);
@@ -1116,6 +1128,7 @@ mod experimental {
             px[8..12].copy_from_slice(&(b * a).to_ne_bytes());
         }
     }
+    #[cfg(feature = "experimental")]
     pub(in crate::bytes) fn premul_f32_copy_row_scalar(
         _t: ScalarToken,
         src: &[u8],
@@ -1137,6 +1150,7 @@ mod experimental {
             d[12..16].copy_from_slice(&a.to_ne_bytes());
         }
     }
+    #[cfg(feature = "experimental")]
     pub(in crate::bytes) fn unpremul_f32_row_scalar(_t: ScalarToken, buf: &mut [u8]) {
         for px in buf.as_chunks_mut::<16>().0.iter_mut() {
             let r = f32::from_ne_bytes([px[0], px[1], px[2], px[3]]);
@@ -1153,6 +1167,7 @@ mod experimental {
             }
         }
     }
+    #[cfg(feature = "experimental")]
     pub(in crate::bytes) fn unpremul_f32_copy_row_scalar(
         _t: ScalarToken,
         src: &[u8],
@@ -1181,20 +1196,25 @@ mod experimental {
     }
 
     // Premul contiguous wrappers
+    #[cfg(feature = "experimental")]
     pub(in crate::bytes) fn premul_f32_impl_scalar(t: ScalarToken, b: &mut [u8]) {
         premul_f32_row_scalar(t, b);
     }
+    #[cfg(feature = "experimental")]
     pub(in crate::bytes) fn premul_f32_copy_impl_scalar(t: ScalarToken, s: &[u8], d: &mut [u8]) {
         premul_f32_copy_row_scalar(t, s, d);
     }
+    #[cfg(feature = "experimental")]
     pub(in crate::bytes) fn unpremul_f32_impl_scalar(t: ScalarToken, b: &mut [u8]) {
         unpremul_f32_row_scalar(t, b);
     }
+    #[cfg(feature = "experimental")]
     pub(in crate::bytes) fn unpremul_f32_copy_impl_scalar(t: ScalarToken, s: &[u8], d: &mut [u8]) {
         unpremul_f32_copy_row_scalar(t, s, d);
     }
 
     // Premul strided wrappers
+    #[cfg(feature = "experimental")]
     pub(in crate::bytes) fn premul_f32_strided_scalar(
         t: ScalarToken,
         buf: &mut [u8],
@@ -1206,6 +1226,7 @@ mod experimental {
             premul_f32_row_scalar(t, &mut buf[y * stride..][..w * 16]);
         }
     }
+    #[cfg(feature = "experimental")]
     pub(in crate::bytes) fn premul_f32_copy_strided_scalar(
         t: ScalarToken,
         src: &[u8],
@@ -1219,6 +1240,7 @@ mod experimental {
             premul_f32_copy_row_scalar(t, &src[y * ss..][..w * 16], &mut dst[y * ds..][..w * 16]);
         }
     }
+    #[cfg(feature = "experimental")]
     pub(in crate::bytes) fn unpremul_f32_strided_scalar(
         t: ScalarToken,
         buf: &mut [u8],
@@ -1230,6 +1252,7 @@ mod experimental {
             unpremul_f32_row_scalar(t, &mut buf[y * stride..][..w * 16]);
         }
     }
+    #[cfg(feature = "experimental")]
     pub(in crate::bytes) fn unpremul_f32_copy_strided_scalar(
         t: ScalarToken,
         src: &[u8],
@@ -1332,5 +1355,4 @@ mod experimental {
     }
 }
 
-#[cfg(feature = "experimental")]
-pub(super) use experimental::*;
+pub(super) use sample_ops::*;

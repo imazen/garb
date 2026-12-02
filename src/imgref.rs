@@ -272,8 +272,7 @@ pub fn convert_rgba_to_bgr(
 // Experimental
 // ===========================================================================
 
-#[cfg(feature = "experimental")]
-mod experimental_imgref {
+mod sample_ops {
     #![allow(deprecated)]
 
     use super::*;
@@ -367,7 +366,6 @@ mod experimental_imgref {
     ($matrix:ident, $doc_matrix:expr) => {
         paste::paste! {
             #[doc = concat!("Convert `ImgRef<Rgb<u8>>` to `ImgRefMut<Gray<u8>>` using ", $doc_matrix, " luma.")]
-            #[deprecated(since = "0.2.9", note = "scheduled for removal in garb 0.3.0; use zenpixels-convert")]
             pub fn [<convert_rgb_to_gray_ $matrix>](
                 src: ImgRef<'_, Rgb<u8>>,
                 mut dst: ImgRefMut<'_, Gray<u8>>,
@@ -379,7 +377,6 @@ mod experimental_imgref {
                 Ok(())
             }
             #[doc = concat!("Convert `ImgRef<Bgr<u8>>` to `ImgRefMut<Gray<u8>>` using ", $doc_matrix, " luma.")]
-            #[deprecated(since = "0.2.9", note = "scheduled for removal in garb 0.3.0; use zenpixels-convert")]
             pub fn [<convert_bgr_to_gray_ $matrix>](
                 src: ImgRef<'_, Bgr<u8>>,
                 mut dst: ImgRefMut<'_, Gray<u8>>,
@@ -391,7 +388,6 @@ mod experimental_imgref {
                 Ok(())
             }
             #[doc = concat!("Convert `ImgRef<Rgba<u8>>` to `ImgRefMut<Gray<u8>>` using ", $doc_matrix, " luma.")]
-            #[deprecated(since = "0.2.9", note = "scheduled for removal in garb 0.3.0; use zenpixels-convert")]
             pub fn [<convert_rgba_to_gray_ $matrix>](
                 src: ImgRef<'_, Rgba<u8>>,
                 mut dst: ImgRefMut<'_, Gray<u8>>,
@@ -403,7 +399,6 @@ mod experimental_imgref {
                 Ok(())
             }
             #[doc = concat!("Convert `ImgRef<Bgra<u8>>` to `ImgRefMut<Gray<u8>>` using ", $doc_matrix, " luma.")]
-            #[deprecated(since = "0.2.9", note = "scheduled for removal in garb 0.3.0; use zenpixels-convert")]
             pub fn [<convert_bgra_to_gray_ $matrix>](
                 src: ImgRef<'_, Bgra<u8>>,
                 mut dst: ImgRefMut<'_, Gray<u8>>,
@@ -423,10 +418,6 @@ mod experimental_imgref {
     luma_imgref!(bt2020, "BT.2020");
 
     /// Default: RGB → Gray uses BT.709.
-    #[deprecated(
-        since = "0.2.9",
-        note = "scheduled for removal in garb 0.3.0; use zenpixels-convert"
-    )]
     #[inline(always)]
     pub fn convert_rgb_to_gray(
         src: ImgRef<'_, Rgb<u8>>,
@@ -436,10 +427,6 @@ mod experimental_imgref {
     }
 
     /// Default: RGBA → Gray uses BT.709.
-    #[deprecated(
-        since = "0.2.9",
-        note = "scheduled for removal in garb 0.3.0; use zenpixels-convert"
-    )]
     #[inline(always)]
     pub fn convert_rgba_to_gray(
         src: ImgRef<'_, Rgba<u8>>,
@@ -459,6 +446,7 @@ mod experimental_imgref {
         since = "0.2.9",
         note = "scheduled for removal in garb 0.3.0; use zenpixels-convert"
     )]
+    #[cfg(feature = "experimental")]
     pub fn premultiply_rgba_f32(mut img: ImgRefMut<'_, Rgba<f32>>) {
         for row in img.rows_mut() {
             let bytes: &mut [u8] = bytemuck::cast_slice_mut(row);
@@ -476,6 +464,7 @@ mod experimental_imgref {
         since = "0.2.9",
         note = "scheduled for removal in garb 0.3.0; use zenpixels-convert"
     )]
+    #[cfg(feature = "experimental")]
     pub fn unpremultiply_rgba_f32(mut img: ImgRefMut<'_, Rgba<f32>>) {
         for row in img.rows_mut() {
             let bytes: &mut [u8] = bytemuck::cast_slice_mut(row);
@@ -485,9 +474,8 @@ mod experimental_imgref {
             crate::bytes::unpremultiply_alpha_f32(bytes).expect("row is always valid");
         }
     }
-} // mod experimental_imgref
-#[cfg(feature = "experimental")]
-pub use experimental_imgref::*;
+}
+pub use sample_ops::*;
 
 // ===========================================================================
 // Tests
@@ -604,12 +592,13 @@ mod tests {
         assert!(bgra.buf().is_empty());
     }
 
+    #[cfg(feature = "experimental")]
     #[test]
     fn test_premultiply_rgba_f32_zero_height_no_panic() {
         // Same regression check on the experimental f32 premultiply path.
         let mut img: ImgVec<Rgba<f32>> = ImgVec::new(vec![], 1, 0);
-        super::experimental_imgref::premultiply_rgba_f32(img.as_mut());
-        super::experimental_imgref::unpremultiply_rgba_f32(img.as_mut());
+        super::premultiply_rgba_f32(img.as_mut());
+        super::unpremultiply_rgba_f32(img.as_mut());
         assert_eq!(img.height(), 0);
     }
 

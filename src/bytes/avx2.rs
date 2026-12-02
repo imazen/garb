@@ -1140,8 +1140,7 @@ pub(super) fn gray_alpha_to_4bpp_alpha_first_strided_v3(
 // Experimental: depth, luma, premul (feature = "experimental")
 // ===========================================================================
 
-#[cfg(feature = "experimental")]
-mod experimental {
+mod sample_ops {
     use archmage::prelude::*;
 
     // -----------------------------------------------------------------------
@@ -1193,6 +1192,7 @@ mod experimental {
         }
     }
 
+    #[cfg(feature = "experimental")]
     #[rite]
     pub(in crate::bytes) fn convert_u8_to_f32_row_v3(_t: X64V3Token, src: &[u8], dst: &mut [u8]) {
         let scale = _mm256_set1_ps(1.0 / 255.0);
@@ -1213,6 +1213,7 @@ mod experimental {
         }
     }
 
+    #[cfg(feature = "experimental")]
     #[rite]
     pub(in crate::bytes) fn convert_f32_to_u8_row_v3(t: X64V3Token, src: &[u8], dst: &mut [u8]) {
         use magetypes::simd::generic::f32x8 as V;
@@ -1232,6 +1233,7 @@ mod experimental {
         super::super::scalar::convert_f32_to_u8_row_scalar(archmage::ScalarToken, tail, d_tail);
     }
 
+    #[cfg(feature = "experimental")]
     #[rite]
     pub(in crate::bytes) fn convert_u16_to_f32_row_v3(_t: X64V3Token, src: &[u8], dst: &mut [u8]) {
         let scale = _mm256_set1_ps(1.0 / 65535.0);
@@ -1256,6 +1258,7 @@ mod experimental {
         }
     }
 
+    #[cfg(feature = "experimental")]
     #[rite]
     pub(in crate::bytes) fn convert_f32_to_u16_row_v3(t: X64V3Token, src: &[u8], dst: &mut [u8]) {
         use magetypes::simd::generic::f32x8 as V;
@@ -1423,6 +1426,7 @@ mod experimental {
     // f32 alpha premultiplication — AVX2 rite row implementations
     // -----------------------------------------------------------------------
 
+    #[cfg(feature = "experimental")]
     #[rite]
     pub(in crate::bytes) fn premul_f32_row_v3(_t: X64V3Token, buf: &mut [u8]) {
         let (chunks, rem) = buf.as_chunks_mut::<32>();
@@ -1444,6 +1448,7 @@ mod experimental {
         }
     }
 
+    #[cfg(feature = "experimental")]
     #[rite]
     pub(in crate::bytes) fn premul_f32_copy_row_v3(_t: X64V3Token, src: &[u8], dst: &mut [u8]) {
         let n = src.len().min(dst.len());
@@ -1473,6 +1478,7 @@ mod experimental {
         }
     }
 
+    #[cfg(feature = "experimental")]
     #[rite]
     pub(in crate::bytes) fn unpremul_f32_row_v3(_t: X64V3Token, buf: &mut [u8]) {
         let zero = _mm256_setzero_ps();
@@ -1504,6 +1510,7 @@ mod experimental {
         }
     }
 
+    #[cfg(feature = "experimental")]
     #[rite]
     pub(in crate::bytes) fn unpremul_f32_copy_row_v3(_t: X64V3Token, src: &[u8], dst: &mut [u8]) {
         let zero = _mm256_setzero_ps();
@@ -1544,24 +1551,29 @@ mod experimental {
     }
 
     // Premul arcane contiguous wrappers
+    #[cfg(feature = "experimental")]
     #[arcane]
     pub(in crate::bytes) fn premul_f32_impl_v3(t: X64V3Token, b: &mut [u8]) {
         premul_f32_row_v3(t, b);
     }
+    #[cfg(feature = "experimental")]
     #[arcane]
     pub(in crate::bytes) fn premul_f32_copy_impl_v3(t: X64V3Token, s: &[u8], d: &mut [u8]) {
         premul_f32_copy_row_v3(t, s, d);
     }
+    #[cfg(feature = "experimental")]
     #[arcane]
     pub(in crate::bytes) fn unpremul_f32_impl_v3(t: X64V3Token, b: &mut [u8]) {
         unpremul_f32_row_v3(t, b);
     }
+    #[cfg(feature = "experimental")]
     #[arcane]
     pub(in crate::bytes) fn unpremul_f32_copy_impl_v3(t: X64V3Token, s: &[u8], d: &mut [u8]) {
         unpremul_f32_copy_row_v3(t, s, d);
     }
 
     // Premul arcane strided wrappers
+    #[cfg(feature = "experimental")]
     #[arcane]
     pub(in crate::bytes) fn premul_f32_strided_v3(
         t: X64V3Token,
@@ -1572,6 +1584,7 @@ mod experimental {
     ) {
         strided_inplace!(premul_f32_row_v3, t, buf, w, h, stride, 16);
     }
+    #[cfg(feature = "experimental")]
     #[arcane]
     pub(in crate::bytes) fn premul_f32_copy_strided_v3(
         t: X64V3Token,
@@ -1584,6 +1597,7 @@ mod experimental {
     ) {
         strided_copy!(premul_f32_copy_row_v3, t, src, dst, w, h, ss, ds, 16, 16);
     }
+    #[cfg(feature = "experimental")]
     #[arcane]
     pub(in crate::bytes) fn unpremul_f32_strided_v3(
         t: X64V3Token,
@@ -1594,6 +1608,7 @@ mod experimental {
     ) {
         strided_inplace!(unpremul_f32_row_v3, t, buf, w, h, stride, 16);
     }
+    #[cfg(feature = "experimental")]
     #[arcane]
     pub(in crate::bytes) fn unpremul_f32_copy_strided_v3(
         t: X64V3Token,
@@ -1616,18 +1631,22 @@ mod experimental {
     pub(in crate::bytes) fn convert_u16_to_u8_impl_v3(t: X64V3Token, s: &[u8], d: &mut [u8]) {
         convert_u16_to_u8_row_v3(t, s, d);
     }
+    #[cfg(feature = "experimental")]
     #[arcane]
     pub(in crate::bytes) fn convert_u8_to_f32_impl_v3(t: X64V3Token, s: &[u8], d: &mut [u8]) {
         convert_u8_to_f32_row_v3(t, s, d);
     }
+    #[cfg(feature = "experimental")]
     #[arcane]
     pub(in crate::bytes) fn convert_f32_to_u8_impl_v3(t: X64V3Token, s: &[u8], d: &mut [u8]) {
         convert_f32_to_u8_row_v3(t, s, d);
     }
+    #[cfg(feature = "experimental")]
     #[arcane]
     pub(in crate::bytes) fn convert_u16_to_f32_impl_v3(t: X64V3Token, s: &[u8], d: &mut [u8]) {
         convert_u16_to_f32_row_v3(t, s, d);
     }
+    #[cfg(feature = "experimental")]
     #[arcane]
     pub(in crate::bytes) fn convert_f32_to_u16_impl_v3(t: X64V3Token, s: &[u8], d: &mut [u8]) {
         convert_f32_to_u16_row_v3(t, s, d);
@@ -1658,6 +1677,7 @@ mod experimental {
     ) {
         strided_copy!(convert_u16_to_u8_row_v3, t, src, dst, w, h, ss, ds, 2, 1);
     }
+    #[cfg(feature = "experimental")]
     #[arcane]
     pub(in crate::bytes) fn convert_u8_to_f32_strided_v3(
         t: X64V3Token,
@@ -1670,6 +1690,7 @@ mod experimental {
     ) {
         strided_copy!(convert_u8_to_f32_row_v3, t, src, dst, w, h, ss, ds, 1, 4);
     }
+    #[cfg(feature = "experimental")]
     #[arcane]
     pub(in crate::bytes) fn convert_f32_to_u8_strided_v3(
         t: X64V3Token,
@@ -1682,6 +1703,7 @@ mod experimental {
     ) {
         strided_copy!(convert_f32_to_u8_row_v3, t, src, dst, w, h, ss, ds, 4, 1);
     }
+    #[cfg(feature = "experimental")]
     #[arcane]
     pub(in crate::bytes) fn convert_u16_to_f32_strided_v3(
         t: X64V3Token,
@@ -1694,6 +1716,7 @@ mod experimental {
     ) {
         strided_copy!(convert_u16_to_f32_row_v3, t, src, dst, w, h, ss, ds, 2, 4);
     }
+    #[cfg(feature = "experimental")]
     #[arcane]
     pub(in crate::bytes) fn convert_f32_to_u16_strided_v3(
         t: X64V3Token,
@@ -1708,5 +1731,4 @@ mod experimental {
     }
 }
 
-#[cfg(feature = "experimental")]
-pub(super) use experimental::*;
+pub(super) use sample_ops::*;
