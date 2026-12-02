@@ -40,7 +40,7 @@ Prepared package version: **0.2.9**. Publication awaits README approval and rele
 ### Changed
 
 - Eliminate all runtime slice bounds checks and `slice_index_fail` landing pads (`32 -> 0` across all 19 downstream-exercised `garb::bytes` functions on `x86-64-v3`), unlock 4× AVX2 unrolling on cross-bpp swizzles (`rgba_to_rgb` `1.32×` faster in L2 at `77.6 GiB/s` and `1.19×` at `2 MiB`; `rgb_to_rgba` `1.57×` faster in L1 and `1.80×` faster in L2 at `135 GiB/s` via `96B->128B` `vpermd`; `gray_alpha_to_rgba` `2.01×` faster in L2 at `155 GiB/s`), cut `rgb_to_bgr` (`-93` insns) / NEON (`-48` to `-139` insns) / WASM128 (`-19` to `-111` insns) code size via `as_chunks` and bounded tails, and fuse contiguous `stride == width * bpp` strided calls into a single SIMD sweep (`4.97×` faster on contiguous `19×64` strided rows, `1.76×` faster on padded `64×64` strided rows, `-84` insns on `rgba_to_rgb_strided`).
-- Upgrade `archmage` and `magetypes` to published crates.io `0.9.32` (removing git patches) and exclude repo-local metadata (`CLAUDE.md`, `AGENTS.md`, `README.md`, `apidoc/`, `.zenbench/`) from published crate archives.
+- Upgrade `archmage` and `magetypes` to published crates.io `0.9.33` (removing git patches) and exclude repo-local metadata (`CLAUDE.md`, `AGENTS.md`, `README.md`, `apidoc/`, `.zenbench/`) from published crate archives.
 - Switch float depth conversion to the same f32 reciprocal multiply and nearest-even quantization on every tier. Integer normalization stays within 1 ULP of division. Quantization can change by one code at half-code boundaries; NaN still maps to zero.
 
 
