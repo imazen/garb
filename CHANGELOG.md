@@ -4,16 +4,22 @@
 
 Prepared package version: **0.2.9**. Publication awaits README approval and release gates.
 
-### QUEUED BREAKING CHANGES
-
-- Remove Cargo features `experimental`, `rgb`, and `imgref` (and their gated modules/traits/functions: `garb::deinterleave`, `garb::typed_rgb`, `garb::imgref`, `ConvertTo`, `ConvertInplace`, `convert`, `convert_inplace`, `ConvertImage`, `ConvertImageInplace`, `convert_imgref`, `convert_imgref_inplace`, and all `experimental` `garb::bytes` functions) in `0.3.0`, narrowing `garb` to its core `garb::bytes` SIMD byte-swizzle surface (`std` feature only) with `archmage` as its sole dependency.
-
 ### Deprecated
 
-- Deprecated Cargo features `experimental`, `rgb`, and `imgref` ahead of `0.3.0` removal: enabling any of those features now emits a compiler deprecation warning even when none of their functions are called, and all gated modules, traits, and functions carry `#[deprecated(since = "0.2.9")]` migration notes (`zenpixels-convert` for depth/luma/alpha, `garb::bytes` / `*_strided` for `rgb` / `imgref`). Default `garb` (`garb::bytes` byte swizzles) has zero promotions, zero warnings, and zero breaking changes relative to `0.2.8`.
+- f32 depth conversion and RGBA premultiply/unpremultiply, including strided
+  byte calls and the `rgb` and `imgref` wrappers, are deprecated for removal
+  in 0.3.0. Use `zenpixels-convert` for float pixel conversion.
+- The `deinterleave` module, including its chunk callbacks, is deprecated
+  for removal in 0.3.0. Use planar pixel APIs in `zenpixels` and
+  `zenpixels-convert` when migrating.
 
 ### Added
 
+- Gray layout conversions, BT.601/709/2020 weighted luma, u8/u16 depth
+  conversion, and u8 RGBA/BGRA alpha premultiplication are available at their
+  existing `garb::bytes` paths in every build. Gray and luma wrappers need
+  only their corresponding `rgb` or `imgref` feature. Packed integer formats
+  continue to use `experimental`.
 - Versioned `examples/downstream_codegen.rs`, `benchmarks/codegen_vs_028_2026-11-21.md`, and `just asm-{v3,v4,neon,wasm128,wasm128-relaxed,all}` recipes (`cargo-show-asm` under full LTO) to audit 5-tier SIMD assembly across all downstream-exercised `garb::bytes` functions.
 - WASM SIMD128 depth conversion, packed RGB-to-planar, and f32 RGBA alpha kernels.
 
