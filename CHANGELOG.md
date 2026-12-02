@@ -17,8 +17,8 @@
 - `experimental` enables RGB565, RGBA4444, and RGBA1010102. The packed
   operations stay available under this feature and their deprecation
   notices have been removed.
-- Removed the `magetypes` dependency. Only the `rgb` and `imgref` features
-  bring in `bytemuck` as a library dependency.
+- Removed the `magetypes` and `pastey` dependencies. Only the `rgb` and
+  `imgref` features bring in `bytemuck` as a library dependency.
 
 ## [0.2.9] - 2026-12-01
 
