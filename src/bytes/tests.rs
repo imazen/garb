@@ -414,6 +414,55 @@ fn permutation_strided_copy() {
 }
 
 #[test]
+fn permutation_tight_strides_preserve_trailing_bytes() {
+    let report = for_each_token_permutation(policy(), |perm| {
+        let width = 19;
+        let height = 3;
+        let pixels = width * height;
+        // Reserve at least one extra pixel so a whole-slice pass would write past the image.
+        let trailer = [0xA1, 0xB2, 0xC3, 0xD4, 0xE5, 0xF6, 0x07, 0x18];
+
+        let mut rgba = make_4bpp(pixels);
+        let swapped = ref_swap_br(&rgba);
+        rgba.extend_from_slice(&trailer);
+        rgba_to_bgra_inplace_strided(&mut rgba, width, height, width * 4).unwrap();
+        assert_eq!(&rgba[..pixels * 4], swapped, "in-place tier={perm}");
+        assert_eq!(&rgba[pixels * 4..], &trailer, "in-place tier={perm}");
+
+        let mut rgb = make_3bpp(pixels);
+        let expanded = ref_rgb_to_bgra(&rgb);
+        rgb.extend_from_slice(&trailer);
+        let mut bgra = vec![0; pixels * 4];
+        bgra.extend_from_slice(&trailer);
+        rgb_to_bgra_strided(&rgb, &mut bgra, width, height, width * 3, width * 4).unwrap();
+        assert_eq!(&bgra[..pixels * 4], expanded, "expanded tier={perm}");
+        assert_eq!(&bgra[pixels * 4..], &trailer, "expanded tier={perm}");
+    });
+    std::eprintln!("tight_strides: {report}");
+}
+
+#[test]
+fn integer_sample_operations_are_available_in_every_build() {
+    let mut rgb = [0; 3];
+    gray_to_rgb(&[73], &mut rgb).unwrap();
+    assert_eq!(rgb, [73, 73, 73]);
+
+    let mut luma = [0];
+    rgb_to_gray_bt709(&[255, 0, 0], &mut luma).unwrap();
+    assert_eq!(luma, [54]);
+
+    let mut wide = [0; 2];
+    convert_u8_to_u16(&[128], &mut wide).unwrap();
+    assert_eq!(u16::from_ne_bytes(wide), 32896);
+    convert_u16_to_u8(&wide, &mut luma).unwrap();
+    assert_eq!(luma, [128]);
+
+    let mut rgba = [200, 100, 50, 128];
+    premultiply_alpha_rgba_u8(&mut rgba).unwrap();
+    assert_eq!(rgba, [100, 50, 25, 128]);
+}
+
+#[test]
 fn permutation_strided_fill_alpha() {
     let report = for_each_token_permutation(policy(), |perm| {
         let w = 8;
@@ -1738,6 +1787,17 @@ fn test_size_errors() {
     );
     assert_eq!(
         rgba_to_rgb(&[0; 8], &mut [0; 3]),
+        Err(SizeError::PixelCountMismatch)
+    );
+}
+
+#[test]
+fn packed_copy_rejects_unrepresentable_destination_extent() {
+    // First pixel count whose four-byte destination would overflow usize.
+    let max_pixels = usize::MAX / 4;
+    assert_eq!(check_copy(max_pixels, 1, max_pixels * 4, 4), Ok(()));
+    assert_eq!(
+        check_copy(max_pixels + 1, 1, 4, 4),
         Err(SizeError::PixelCountMismatch)
     );
 }

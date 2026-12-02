@@ -18,7 +18,9 @@ exclude = [
     "CLAUDE.md",
     "README.md",
     "apidoc/",
+    "benches/",
     "benchmarks/",
+    "examples/",
     "tests/",
     "docs/",
     "justfile",
@@ -28,7 +30,7 @@ exclude = [
 archmage = { version = "0.9.33", default-features = false, features = ["macros"] }
 magetypes = { version = "0.9.33", default-features = false, optional = true }
 bytemuck = { version = "1.25.2", default-features = false, optional = true }
-paste = { package = "pastey", version = "0.2.3", optional = true }
+paste = { package = "pastey", version = "0.2.3" }
 rgb = { version = "0.8.53", features = ["bytemuck"], optional = true }
 imgref = { version = "1.12.3", optional = true }
 
@@ -51,7 +53,7 @@ required-features = ["experimental"]
 [features]
 default = ["std"]
 std = ["archmage/std", "magetypes?/std"]
-experimental = ["dep:paste", "dep:magetypes", "dep:bytemuck"]
+experimental = ["dep:magetypes", "dep:bytemuck"]
 rgb = ["dep:rgb", "dep:bytemuck"]
 imgref = ["dep:imgref", "rgb", "bytemuck/extern_crate_alloc"]
 
@@ -62,3 +64,6 @@ harness = false
 [[example]]
 name = "precision_policies"
 required-features = ["experimental"]
+
+[[example]]
+name = "downstream_codegen"

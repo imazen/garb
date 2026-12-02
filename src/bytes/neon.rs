@@ -1,6 +1,6 @@
 use archmage::prelude::*;
 
-use super::swap_br_u32;
+use super::swap_br_pixel;
 
 // ===========================================================================
 // ARM NEON — rite row implementations
@@ -76,19 +76,14 @@ use super::swap_br_u32;
 pub(super) fn swap_br_row_neon(_token: NeonToken, row: &mut [u8]) {
     let mask_bytes: [u8; 16] = [2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15];
     let mask = vld1q_u8(&mask_bytes);
-    let n = row.len();
-    let mut i = 0;
-    while i + 16 <= n {
-        let arr: &[u8; 16] = row[i..i + 16].try_into().unwrap();
-        let v = vld1q_u8(arr);
-        let shuffled = vqtbl1q_u8(v, mask);
-        let out: &mut [u8; 16] = (&mut row[i..i + 16]).try_into().unwrap();
-        vst1q_u8(out, shuffled);
-        i += 16;
+    let (chunks, rem) = row.as_chunks_mut::<16>();
+    for chunk in chunks {
+        let v = vld1q_u8(chunk);
+        vst1q_u8(chunk, vqtbl1q_u8(v, mask));
     }
-    for px in row[i..].as_chunks_mut::<4>().0.iter_mut() {
-        let v = u32::from_ne_bytes([px[0], px[1], px[2], px[3]]);
-        px.copy_from_slice(&swap_br_u32(v).to_ne_bytes());
+    let rem_px = rem.as_chunks_mut::<4>().0;
+    for px in rem_px {
+        *px = swap_br_pixel(*px);
     }
 }
 
@@ -97,23 +92,19 @@ pub(super) fn copy_swap_br_row_neon(_token: NeonToken, src: &[u8], dst: &mut [u8
     let mask_bytes: [u8; 16] = [2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15];
     let mask = vld1q_u8(&mask_bytes);
     let n = src.len().min(dst.len());
-    let mut i = 0;
-    while i + 16 <= n {
-        let s: &[u8; 16] = src[i..i + 16].try_into().unwrap();
+    let (s_chunks, s_rem) = src[..n].as_chunks::<16>();
+    let (d_chunks, d_rem) = dst[..n].as_chunks_mut::<16>();
+    for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
         let v = vld1q_u8(s);
-        let shuffled = vqtbl1q_u8(v, mask);
-        let d: &mut [u8; 16] = (&mut dst[i..i + 16]).try_into().unwrap();
-        vst1q_u8(d, shuffled);
-        i += 16;
+        vst1q_u8(d, vqtbl1q_u8(v, mask));
     }
-    for (s, d) in src[i..]
+    for (s, d) in s_rem
         .as_chunks::<4>()
         .0
         .iter()
-        .zip(dst[i..].as_chunks_mut::<4>().0.iter_mut())
+        .zip(d_rem.as_chunks_mut::<4>().0.iter_mut())
     {
-        let v = u32::from_ne_bytes([s[0], s[1], s[2], s[3]]);
-        d.copy_from_slice(&swap_br_u32(v).to_ne_bytes());
+        *d = swap_br_pixel(*s);
     }
 }
 
@@ -121,18 +112,14 @@ pub(super) fn copy_swap_br_row_neon(_token: NeonToken, src: &[u8], dst: &mut [u8
 pub(super) fn fill_alpha_row_neon(_token: NeonToken, row: &mut [u8]) {
     let ab: [u8; 16] = [0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF];
     let alpha = vld1q_u8(&ab);
-    let n = row.len();
-    let mut i = 0;
-    while i + 16 <= n {
-        let arr: &[u8; 16] = row[i..i + 16].try_into().unwrap();
-        let v = vld1q_u8(arr);
-        let out: &mut [u8; 16] = (&mut row[i..i + 16]).try_into().unwrap();
-        vst1q_u8(out, vorrq_u8(v, alpha));
-        i += 16;
+    let (chunks, rem) = row.as_chunks_mut::<16>();
+    for chunk in chunks {
+        let v = vld1q_u8(chunk);
+        vst1q_u8(chunk, vorrq_u8(v, alpha));
     }
-    for px in row[i..].as_chunks_mut::<4>().0.iter_mut() {
-        let v = u32::from_ne_bytes([px[0], px[1], px[2], px[3]]);
-        px.copy_from_slice(&(v | 0xFF00_0000).to_ne_bytes());
+    for px in rem.as_chunks_mut::<4>().0 {
+        let v = u32::from_le_bytes(*px);
+        *px = (v | 0xFF00_0000).to_le_bytes();
     }
 }
 
@@ -151,26 +138,19 @@ pub(super) fn gray_to_4bpp_row_neon(_token: NeonToken, src: &[u8], dst: &mut [u8
     let m: [_; 4] = core::array::from_fn(|i| vld1q_u8(&masks[i]));
     let ab: [u8; 16] = [0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF];
     let alpha = vld1q_u8(&ab);
-    let (slen, dlen) = (src.len(), dst.len());
-    let (mut is, mut id) = (0, 0);
-    while is + 16 <= slen && id + 64 <= dlen {
-        let s: &[u8; 16] = src[is..is + 16].try_into().unwrap();
+    let npx = src.len().min(dst.len() / 4);
+    let (s_chunks, s_rem) = src[..npx].as_chunks::<16>();
+    let (d_chunks, d_rem) = dst[..npx * 4].as_chunks_mut::<64>();
+    for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
         let grays = vld1q_u8(s);
-        for j in 0..4 {
-            let d: &mut [u8; 16] = (&mut dst[id + j * 16..id + (j + 1) * 16])
-                .try_into()
-                .unwrap();
-            vst1q_u8(d, vorrq_u8(vqtbl1q_u8(grays, m[j]), alpha));
+        let d4 = d.as_chunks_mut::<16>().0;
+        for (j, out) in d4.iter_mut().enumerate() {
+            vst1q_u8(out, vorrq_u8(vqtbl1q_u8(grays, m[j]), alpha));
         }
-        is += 16;
-        id += 64;
     }
-    for (&v, d) in src[is..]
-        .iter()
-        .zip(dst[id..].as_chunks_mut::<4>().0.iter_mut())
-    {
+    for (&v, d) in s_rem.iter().zip(d_rem.as_chunks_mut::<4>().0.iter_mut()) {
         let g = v as u32;
-        d.copy_from_slice(&(g | (g << 8) | (g << 16) | 0xFF00_0000).to_ne_bytes());
+        *d = (g | (g << 8) | (g << 16) | 0xFF00_0000).to_le_bytes();
     }
 }
 
@@ -182,26 +162,25 @@ pub(super) fn gray_alpha_to_4bpp_row_neon(_token: NeonToken, src: &[u8], dst: &m
     ];
     let m0 = vld1q_u8(&masks[0]);
     let m1 = vld1q_u8(&masks[1]);
-    let (slen, dlen) = (src.len(), dst.len());
-    let (mut is, mut id) = (0, 0);
-    while is + 16 <= slen && id + 32 <= dlen {
-        let s: &[u8; 16] = src[is..is + 16].try_into().unwrap();
+    let npx = (src.len() / 2).min(dst.len() / 4);
+    let (s_chunks, s_rem) = src[..npx * 2].as_chunks::<16>();
+    let (d_chunks, d_rem) = dst[..npx * 4].as_chunks_mut::<32>();
+    for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
         let gas = vld1q_u8(s);
-        let d0: &mut [u8; 16] = (&mut dst[id..id + 16]).try_into().unwrap();
+        let [d0, d1] = d.as_chunks_mut::<16>().0 else {
+            unreachable!()
+        };
         vst1q_u8(d0, vqtbl1q_u8(gas, m0));
-        let d1: &mut [u8; 16] = (&mut dst[id + 16..id + 32]).try_into().unwrap();
         vst1q_u8(d1, vqtbl1q_u8(gas, m1));
-        is += 16;
-        id += 32;
     }
-    for (ga, d) in src[is..]
+    for (ga, d) in s_rem
         .as_chunks::<2>()
         .0
         .iter()
-        .zip(dst[id..].as_chunks_mut::<4>().0.iter_mut())
+        .zip(d_rem.as_chunks_mut::<4>().0.iter_mut())
     {
         let g = ga[0] as u32;
-        d.copy_from_slice(&(g | (g << 8) | (g << 16) | ((ga[1] as u32) << 24)).to_ne_bytes());
+        *d = (g | (g << 8) | (g << 16) | ((ga[1] as u32) << 24)).to_le_bytes();
     }
 }
 
@@ -210,16 +189,12 @@ pub(super) fn gray_alpha_to_4bpp_row_neon(_token: NeonToken, src: &[u8], dst: &m
 // 3-byte element swap (overlapping reads/writes with non-power-of-2 stride).
 #[rite]
 pub(super) fn swap_bgr_row_neon(_token: NeonToken, row: &mut [u8]) {
-    let n = row.len();
-    let mut i = 0;
-    while i + 48 <= n {
-        let s: &[u8; 48] = row[i..i + 48].try_into().unwrap();
-        let uint8x16x3_t(c0, c1, c2) = vld3q_u8(s);
-        let d: &mut [u8; 48] = (&mut row[i..i + 48]).try_into().unwrap();
-        vst3q_u8(d, uint8x16x3_t(c2, c1, c0));
-        i += 48;
+    let (chunks, rem) = row.as_chunks_mut::<48>();
+    for chunk in chunks {
+        let uint8x16x3_t(c0, c1, c2) = vld3q_u8(chunk);
+        vst3q_u8(chunk, uint8x16x3_t(c2, c1, c0));
     }
-    for px in row[i..].as_chunks_mut::<3>().0.iter_mut() {
+    for px in rem.as_chunks_mut::<3>().0 {
         px.swap(0, 2);
     }
 }
@@ -232,22 +207,13 @@ pub(super) fn swap_bgr_row_neon(_token: NeonToken, row: &mut [u8]) {
 pub(super) fn rotate_left_row_neon(_token: NeonToken, row: &mut [u8]) {
     let mask_bytes: [u8; 16] = [1, 2, 3, 0, 5, 6, 7, 4, 9, 10, 11, 8, 13, 14, 15, 12];
     let mask = vld1q_u8(&mask_bytes);
-    let n = row.len();
-    let mut i = 0;
-    while i + 16 <= n {
-        let arr: &[u8; 16] = row[i..i + 16].try_into().unwrap();
-        let v = vld1q_u8(arr);
-        let shuffled = vqtbl1q_u8(v, mask);
-        let out: &mut [u8; 16] = (&mut row[i..i + 16]).try_into().unwrap();
-        vst1q_u8(out, shuffled);
-        i += 16;
+    let (chunks, rem) = row.as_chunks_mut::<16>();
+    for chunk in chunks {
+        let v = vld1q_u8(chunk);
+        vst1q_u8(chunk, vqtbl1q_u8(v, mask));
     }
-    for px in row[i..].as_chunks_mut::<4>().0.iter_mut() {
-        let a = px[0];
-        px[0] = px[1];
-        px[1] = px[2];
-        px[2] = px[3];
-        px[3] = a;
+    for px in rem.as_chunks_mut::<4>().0 {
+        *px = [px[1], px[2], px[3], px[0]];
     }
 }
 
@@ -256,25 +222,19 @@ pub(super) fn copy_rotate_left_row_neon(_token: NeonToken, src: &[u8], dst: &mut
     let mask_bytes: [u8; 16] = [1, 2, 3, 0, 5, 6, 7, 4, 9, 10, 11, 8, 13, 14, 15, 12];
     let mask = vld1q_u8(&mask_bytes);
     let n = src.len().min(dst.len());
-    let mut i = 0;
-    while i + 16 <= n {
-        let s: &[u8; 16] = src[i..i + 16].try_into().unwrap();
+    let (s_chunks, s_rem) = src[..n].as_chunks::<16>();
+    let (d_chunks, d_rem) = dst[..n].as_chunks_mut::<16>();
+    for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
         let v = vld1q_u8(s);
-        let shuffled = vqtbl1q_u8(v, mask);
-        let d: &mut [u8; 16] = (&mut dst[i..i + 16]).try_into().unwrap();
-        vst1q_u8(d, shuffled);
-        i += 16;
+        vst1q_u8(d, vqtbl1q_u8(v, mask));
     }
-    for (s, d) in src[i..]
+    for (s, d) in s_rem
         .as_chunks::<4>()
         .0
         .iter()
-        .zip(dst[i..].as_chunks_mut::<4>().0.iter_mut())
+        .zip(d_rem.as_chunks_mut::<4>().0.iter_mut())
     {
-        d[0] = s[1];
-        d[1] = s[2];
-        d[2] = s[3];
-        d[3] = s[0];
+        *d = [s[1], s[2], s[3], s[0]];
     }
 }
 
@@ -282,22 +242,13 @@ pub(super) fn copy_rotate_left_row_neon(_token: NeonToken, src: &[u8], dst: &mut
 pub(super) fn rotate_right_row_neon(_token: NeonToken, row: &mut [u8]) {
     let mask_bytes: [u8; 16] = [3, 0, 1, 2, 7, 4, 5, 6, 11, 8, 9, 10, 15, 12, 13, 14];
     let mask = vld1q_u8(&mask_bytes);
-    let n = row.len();
-    let mut i = 0;
-    while i + 16 <= n {
-        let arr: &[u8; 16] = row[i..i + 16].try_into().unwrap();
-        let v = vld1q_u8(arr);
-        let shuffled = vqtbl1q_u8(v, mask);
-        let out: &mut [u8; 16] = (&mut row[i..i + 16]).try_into().unwrap();
-        vst1q_u8(out, shuffled);
-        i += 16;
+    let (chunks, rem) = row.as_chunks_mut::<16>();
+    for chunk in chunks {
+        let v = vld1q_u8(chunk);
+        vst1q_u8(chunk, vqtbl1q_u8(v, mask));
     }
-    for px in row[i..].as_chunks_mut::<4>().0.iter_mut() {
-        let d = px[3];
-        px[3] = px[2];
-        px[2] = px[1];
-        px[1] = px[0];
-        px[0] = d;
+    for px in rem.as_chunks_mut::<4>().0 {
+        *px = [px[3], px[0], px[1], px[2]];
     }
 }
 
@@ -306,25 +257,19 @@ pub(super) fn copy_rotate_right_row_neon(_token: NeonToken, src: &[u8], dst: &mu
     let mask_bytes: [u8; 16] = [3, 0, 1, 2, 7, 4, 5, 6, 11, 8, 9, 10, 15, 12, 13, 14];
     let mask = vld1q_u8(&mask_bytes);
     let n = src.len().min(dst.len());
-    let mut i = 0;
-    while i + 16 <= n {
-        let s: &[u8; 16] = src[i..i + 16].try_into().unwrap();
+    let (s_chunks, s_rem) = src[..n].as_chunks::<16>();
+    let (d_chunks, d_rem) = dst[..n].as_chunks_mut::<16>();
+    for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
         let v = vld1q_u8(s);
-        let shuffled = vqtbl1q_u8(v, mask);
-        let d: &mut [u8; 16] = (&mut dst[i..i + 16]).try_into().unwrap();
-        vst1q_u8(d, shuffled);
-        i += 16;
+        vst1q_u8(d, vqtbl1q_u8(v, mask));
     }
-    for (s, d) in src[i..]
+    for (s, d) in s_rem
         .as_chunks::<4>()
         .0
         .iter()
-        .zip(dst[i..].as_chunks_mut::<4>().0.iter_mut())
+        .zip(d_rem.as_chunks_mut::<4>().0.iter_mut())
     {
-        d[0] = s[3];
-        d[1] = s[0];
-        d[2] = s[1];
-        d[3] = s[2];
+        *d = [s[3], s[0], s[1], s[2]];
     }
 }
 
@@ -332,19 +277,13 @@ pub(super) fn copy_rotate_right_row_neon(_token: NeonToken, src: &[u8], dst: &mu
 pub(super) fn reverse_4bpp_row_neon(_token: NeonToken, row: &mut [u8]) {
     let mask_bytes: [u8; 16] = [3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12];
     let mask = vld1q_u8(&mask_bytes);
-    let n = row.len();
-    let mut i = 0;
-    while i + 16 <= n {
-        let arr: &[u8; 16] = row[i..i + 16].try_into().unwrap();
-        let v = vld1q_u8(arr);
-        let shuffled = vqtbl1q_u8(v, mask);
-        let out: &mut [u8; 16] = (&mut row[i..i + 16]).try_into().unwrap();
-        vst1q_u8(out, shuffled);
-        i += 16;
+    let (chunks, rem) = row.as_chunks_mut::<16>();
+    for chunk in chunks {
+        let v = vld1q_u8(chunk);
+        vst1q_u8(chunk, vqtbl1q_u8(v, mask));
     }
-    for px in row[i..].as_chunks_mut::<4>().0.iter_mut() {
-        let v = u32::from_ne_bytes([px[0], px[1], px[2], px[3]]);
-        px.copy_from_slice(&v.swap_bytes().to_ne_bytes());
+    for px in rem.as_chunks_mut::<4>().0 {
+        *px = u32::from_ne_bytes(*px).swap_bytes().to_ne_bytes();
     }
 }
 
@@ -353,25 +292,19 @@ pub(super) fn copy_reverse_4bpp_row_neon(_token: NeonToken, src: &[u8], dst: &mu
     let mask_bytes: [u8; 16] = [3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12];
     let mask = vld1q_u8(&mask_bytes);
     let n = src.len().min(dst.len());
-    let mut i = 0;
-    while i + 16 <= n {
-        let s: &[u8; 16] = src[i..i + 16].try_into().unwrap();
+    let (s_chunks, s_rem) = src[..n].as_chunks::<16>();
+    let (d_chunks, d_rem) = dst[..n].as_chunks_mut::<16>();
+    for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
         let v = vld1q_u8(s);
-        let shuffled = vqtbl1q_u8(v, mask);
-        let d: &mut [u8; 16] = (&mut dst[i..i + 16]).try_into().unwrap();
-        vst1q_u8(d, shuffled);
-        i += 16;
+        vst1q_u8(d, vqtbl1q_u8(v, mask));
     }
-    for (s, d) in src[i..]
+    for (s, d) in s_rem
         .as_chunks::<4>()
         .0
         .iter()
-        .zip(dst[i..].as_chunks_mut::<4>().0.iter_mut())
+        .zip(d_rem.as_chunks_mut::<4>().0.iter_mut())
     {
-        d[0] = s[3];
-        d[1] = s[2];
-        d[2] = s[1];
-        d[3] = s[0];
+        *d = u32::from_ne_bytes(*s).swap_bytes().to_ne_bytes();
     }
 }
 
@@ -379,16 +312,12 @@ pub(super) fn copy_reverse_4bpp_row_neon(_token: NeonToken, src: &[u8], dst: &mu
 pub(super) fn fill_alpha_first_row_neon(_token: NeonToken, row: &mut [u8]) {
     let ab: [u8; 16] = [0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0];
     let alpha = vld1q_u8(&ab);
-    let n = row.len();
-    let mut i = 0;
-    while i + 16 <= n {
-        let arr: &[u8; 16] = row[i..i + 16].try_into().unwrap();
-        let v = vld1q_u8(arr);
-        let out: &mut [u8; 16] = (&mut row[i..i + 16]).try_into().unwrap();
-        vst1q_u8(out, vorrq_u8(v, alpha));
-        i += 16;
+    let (chunks, rem) = row.as_chunks_mut::<16>();
+    for chunk in chunks {
+        let v = vld1q_u8(chunk);
+        vst1q_u8(chunk, vorrq_u8(v, alpha));
     }
-    for px in row[i..].as_chunks_mut::<4>().0.iter_mut() {
+    for px in rem.as_chunks_mut::<4>().0 {
         px[0] = 0xFF;
     }
 }
@@ -408,28 +337,18 @@ pub(super) fn gray_to_4bpp_alpha_first_row_neon(_token: NeonToken, src: &[u8], d
     let m: [_; 4] = core::array::from_fn(|i| vld1q_u8(&masks[i]));
     let ab: [u8; 16] = [0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0];
     let alpha = vld1q_u8(&ab);
-    let (slen, dlen) = (src.len(), dst.len());
-    let (mut is, mut id) = (0, 0);
-    while is + 16 <= slen && id + 64 <= dlen {
-        let s: &[u8; 16] = src[is..is + 16].try_into().unwrap();
+    let npx = src.len().min(dst.len() / 4);
+    let (s_chunks, s_rem) = src[..npx].as_chunks::<16>();
+    let (d_chunks, d_rem) = dst[..npx * 4].as_chunks_mut::<64>();
+    for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
         let grays = vld1q_u8(s);
-        for j in 0..4 {
-            let d: &mut [u8; 16] = (&mut dst[id + j * 16..id + (j + 1) * 16])
-                .try_into()
-                .unwrap();
-            vst1q_u8(d, vorrq_u8(vqtbl1q_u8(grays, m[j]), alpha));
+        let d4 = d.as_chunks_mut::<16>().0;
+        for (j, out) in d4.iter_mut().enumerate() {
+            vst1q_u8(out, vorrq_u8(vqtbl1q_u8(grays, m[j]), alpha));
         }
-        is += 16;
-        id += 64;
     }
-    for (&v, d) in src[is..]
-        .iter()
-        .zip(dst[id..].as_chunks_mut::<4>().0.iter_mut())
-    {
-        d[0] = 0xFF;
-        d[1] = v;
-        d[2] = v;
-        d[3] = v;
+    for (&v, d) in s_rem.iter().zip(d_rem.as_chunks_mut::<4>().0.iter_mut()) {
+        *d = [0xFF, v, v, v];
     }
 }
 
@@ -445,28 +364,24 @@ pub(super) fn gray_alpha_to_4bpp_alpha_first_row_neon(
     ];
     let m0 = vld1q_u8(&masks[0]);
     let m1 = vld1q_u8(&masks[1]);
-    let (slen, dlen) = (src.len(), dst.len());
-    let (mut is, mut id) = (0, 0);
-    while is + 16 <= slen && id + 32 <= dlen {
-        let s: &[u8; 16] = src[is..is + 16].try_into().unwrap();
+    let npx = (src.len() / 2).min(dst.len() / 4);
+    let (s_chunks, s_rem) = src[..npx * 2].as_chunks::<16>();
+    let (d_chunks, d_rem) = dst[..npx * 4].as_chunks_mut::<32>();
+    for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
         let gas = vld1q_u8(s);
-        let d0: &mut [u8; 16] = (&mut dst[id..id + 16]).try_into().unwrap();
+        let [d0, d1] = d.as_chunks_mut::<16>().0 else {
+            unreachable!()
+        };
         vst1q_u8(d0, vqtbl1q_u8(gas, m0));
-        let d1: &mut [u8; 16] = (&mut dst[id + 16..id + 32]).try_into().unwrap();
         vst1q_u8(d1, vqtbl1q_u8(gas, m1));
-        is += 16;
-        id += 32;
     }
-    for (ga, d) in src[is..]
+    for (ga, d) in s_rem
         .as_chunks::<2>()
         .0
         .iter()
-        .zip(dst[id..].as_chunks_mut::<4>().0.iter_mut())
+        .zip(d_rem.as_chunks_mut::<4>().0.iter_mut())
     {
-        d[0] = ga[1];
-        d[1] = ga[0];
-        d[2] = ga[0];
-        d[3] = ga[0];
+        *d = [ga[1], ga[0], ga[0], ga[0]];
     }
 }
 
@@ -547,9 +462,7 @@ pub(super) fn swap_br_strided_neon(
     h: usize,
     stride: usize,
 ) {
-    for y in 0..h {
-        swap_br_row_neon(t, &mut buf[y * stride..][..w * 4]);
-    }
+    strided_inplace!(swap_br_row_neon, t, buf, w, h, stride, 4);
 }
 #[arcane]
 pub(super) fn copy_swap_br_strided_neon(
@@ -561,9 +474,7 @@ pub(super) fn copy_swap_br_strided_neon(
     ss: usize,
     ds: usize,
 ) {
-    for y in 0..h {
-        copy_swap_br_row_neon(t, &src[y * ss..][..w * 4], &mut dst[y * ds..][..w * 4]);
-    }
+    strided_copy!(copy_swap_br_row_neon, t, src, dst, w, h, ss, ds, 4, 4);
 }
 #[arcane]
 pub(super) fn fill_alpha_strided_neon(
@@ -573,9 +484,7 @@ pub(super) fn fill_alpha_strided_neon(
     h: usize,
     stride: usize,
 ) {
-    for y in 0..h {
-        fill_alpha_row_neon(t, &mut buf[y * stride..][..w * 4]);
-    }
+    strided_inplace!(fill_alpha_row_neon, t, buf, w, h, stride, 4);
 }
 #[arcane]
 pub(super) fn gray_to_4bpp_strided_neon(
@@ -587,9 +496,7 @@ pub(super) fn gray_to_4bpp_strided_neon(
     ss: usize,
     ds: usize,
 ) {
-    for y in 0..h {
-        gray_to_4bpp_row_neon(t, &src[y * ss..][..w], &mut dst[y * ds..][..w * 4]);
-    }
+    strided_copy!(gray_to_4bpp_row_neon, t, src, dst, w, h, ss, ds, 1, 4);
 }
 #[arcane]
 pub(super) fn gray_alpha_to_4bpp_strided_neon(
@@ -601,9 +508,7 @@ pub(super) fn gray_alpha_to_4bpp_strided_neon(
     ss: usize,
     ds: usize,
 ) {
-    for y in 0..h {
-        gray_alpha_to_4bpp_row_neon(t, &src[y * ss..][..w * 2], &mut dst[y * ds..][..w * 4]);
-    }
+    strided_copy!(gray_alpha_to_4bpp_row_neon, t, src, dst, w, h, ss, ds, 2, 4);
 }
 #[arcane]
 pub(super) fn swap_bgr_strided_neon(
@@ -613,9 +518,7 @@ pub(super) fn swap_bgr_strided_neon(
     h: usize,
     stride: usize,
 ) {
-    for y in 0..h {
-        swap_bgr_row_neon(t, &mut buf[y * stride..][..w * 3]);
-    }
+    strided_inplace!(swap_bgr_row_neon, t, buf, w, h, stride, 3);
 }
 #[arcane]
 pub(super) fn rotate_left_strided_neon(
@@ -625,9 +528,7 @@ pub(super) fn rotate_left_strided_neon(
     h: usize,
     stride: usize,
 ) {
-    for y in 0..h {
-        rotate_left_row_neon(t, &mut buf[y * stride..][..w * 4]);
-    }
+    strided_inplace!(rotate_left_row_neon, t, buf, w, h, stride, 4);
 }
 #[arcane]
 pub(super) fn copy_rotate_left_strided_neon(
@@ -639,9 +540,7 @@ pub(super) fn copy_rotate_left_strided_neon(
     ss: usize,
     ds: usize,
 ) {
-    for y in 0..h {
-        copy_rotate_left_row_neon(t, &src[y * ss..][..w * 4], &mut dst[y * ds..][..w * 4]);
-    }
+    strided_copy!(copy_rotate_left_row_neon, t, src, dst, w, h, ss, ds, 4, 4);
 }
 #[arcane]
 pub(super) fn rotate_right_strided_neon(
@@ -651,9 +550,7 @@ pub(super) fn rotate_right_strided_neon(
     h: usize,
     stride: usize,
 ) {
-    for y in 0..h {
-        rotate_right_row_neon(t, &mut buf[y * stride..][..w * 4]);
-    }
+    strided_inplace!(rotate_right_row_neon, t, buf, w, h, stride, 4);
 }
 #[arcane]
 pub(super) fn copy_rotate_right_strided_neon(
@@ -665,9 +562,7 @@ pub(super) fn copy_rotate_right_strided_neon(
     ss: usize,
     ds: usize,
 ) {
-    for y in 0..h {
-        copy_rotate_right_row_neon(t, &src[y * ss..][..w * 4], &mut dst[y * ds..][..w * 4]);
-    }
+    strided_copy!(copy_rotate_right_row_neon, t, src, dst, w, h, ss, ds, 4, 4);
 }
 #[arcane]
 pub(super) fn reverse_4bpp_strided_neon(
@@ -677,9 +572,7 @@ pub(super) fn reverse_4bpp_strided_neon(
     h: usize,
     stride: usize,
 ) {
-    for y in 0..h {
-        reverse_4bpp_row_neon(t, &mut buf[y * stride..][..w * 4]);
-    }
+    strided_inplace!(reverse_4bpp_row_neon, t, buf, w, h, stride, 4);
 }
 #[arcane]
 pub(super) fn copy_reverse_4bpp_strided_neon(
@@ -691,9 +584,7 @@ pub(super) fn copy_reverse_4bpp_strided_neon(
     ss: usize,
     ds: usize,
 ) {
-    for y in 0..h {
-        copy_reverse_4bpp_row_neon(t, &src[y * ss..][..w * 4], &mut dst[y * ds..][..w * 4]);
-    }
+    strided_copy!(copy_reverse_4bpp_row_neon, t, src, dst, w, h, ss, ds, 4, 4);
 }
 #[arcane]
 pub(super) fn fill_alpha_first_strided_neon(
@@ -703,9 +594,7 @@ pub(super) fn fill_alpha_first_strided_neon(
     h: usize,
     stride: usize,
 ) {
-    for y in 0..h {
-        fill_alpha_first_row_neon(t, &mut buf[y * stride..][..w * 4]);
-    }
+    strided_inplace!(fill_alpha_first_row_neon, t, buf, w, h, stride, 4);
 }
 #[arcane]
 pub(super) fn gray_to_4bpp_alpha_first_strided_neon(
@@ -717,9 +606,18 @@ pub(super) fn gray_to_4bpp_alpha_first_strided_neon(
     ss: usize,
     ds: usize,
 ) {
-    for y in 0..h {
-        gray_to_4bpp_alpha_first_row_neon(t, &src[y * ss..][..w], &mut dst[y * ds..][..w * 4]);
-    }
+    strided_copy!(
+        gray_to_4bpp_alpha_first_row_neon,
+        t,
+        src,
+        dst,
+        w,
+        h,
+        ss,
+        ds,
+        1,
+        4
+    );
 }
 #[arcane]
 pub(super) fn gray_alpha_to_4bpp_alpha_first_strided_neon(
@@ -731,13 +629,18 @@ pub(super) fn gray_alpha_to_4bpp_alpha_first_strided_neon(
     ss: usize,
     ds: usize,
 ) {
-    for y in 0..h {
-        gray_alpha_to_4bpp_alpha_first_row_neon(
-            t,
-            &src[y * ss..][..w * 2],
-            &mut dst[y * ds..][..w * 4],
-        );
-    }
+    strided_copy!(
+        gray_alpha_to_4bpp_alpha_first_row_neon,
+        t,
+        src,
+        dst,
+        w,
+        h,
+        ss,
+        ds,
+        2,
+        4
+    );
 }
 
 // ===========================================================================
@@ -750,17 +653,18 @@ pub(super) fn gray_alpha_to_4bpp_alpha_first_strided_neon(
 // truncating vcvtq_u32_f32 to match Rust's saturating `as` cast.
 // ===========================================================================
 
-#[cfg(feature = "experimental")]
-mod experimental {
+mod sample_ops {
     use archmage::prelude::*;
 
     /// Reinterpret 16 bytes as 4 × f32 lanes.
+    #[cfg(feature = "experimental")]
     #[rite]
     fn load_f32x4(_t: NeonToken, chunk: &[u8; 16]) -> float32x4_t {
         vreinterpretq_f32_u8(vld1q_u8(chunk))
     }
 
     /// Store 4 × f32 lanes as 16 bytes.
+    #[cfg(feature = "experimental")]
     #[rite]
     fn store_f32x4(_t: NeonToken, chunk: &mut [u8; 16], v: float32x4_t) {
         vst1q_u8(chunk, vreinterpretq_u8_f32(v));
@@ -774,20 +678,20 @@ mod experimental {
     #[rite]
     pub(in crate::bytes) fn convert_u8_to_u16_row_neon(_t: NeonToken, src: &[u8], dst: &mut [u8]) {
         let n = src.len().min(dst.len() / 2);
-        let mut i = 0;
-        while i + 16 <= n {
-            let s: &[u8; 16] = src[i..i + 16].try_into().unwrap();
+        let (s_chunks, s_rem) = src[..n].as_chunks::<16>();
+        let (d_chunks, d_rem) = dst[..n * 2].as_chunks_mut::<32>();
+        for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
             let v = vld1q_u8(s);
             let lo = vmulq_n_u16(vmovl_u8(vget_low_u8(v)), 257);
             let hi = vmulq_n_u16(vmovl_high_u8(v), 257);
-            let d0: &mut [u8; 16] = (&mut dst[i * 2..i * 2 + 16]).try_into().unwrap();
+            let [d0, d1] = d.as_chunks_mut::<16>().0 else {
+                unreachable!()
+            };
             vst1q_u8(d0, vreinterpretq_u8_u16(lo));
-            let d1: &mut [u8; 16] = (&mut dst[i * 2 + 16..i * 2 + 32]).try_into().unwrap();
             vst1q_u8(d1, vreinterpretq_u8_u16(hi));
-            i += 16;
         }
-        for j in i..n {
-            dst[j * 2..j * 2 + 2].copy_from_slice(&((src[j] as u16) * 257).to_ne_bytes());
+        for (&s, d) in s_rem.iter().zip(d_rem.as_chunks_mut::<2>().0.iter_mut()) {
+            *d = ((s as u16) * 257).to_ne_bytes();
         }
     }
 
@@ -795,9 +699,9 @@ mod experimental {
     #[rite]
     pub(in crate::bytes) fn convert_u16_to_u8_row_neon(_t: NeonToken, src: &[u8], dst: &mut [u8]) {
         let n = (src.len() / 2).min(dst.len());
-        let mut i = 0;
-        while i + 8 <= n {
-            let s: &[u8; 16] = src[i * 2..i * 2 + 16].try_into().unwrap();
+        let (s_chunks, s_rem) = src[..n * 2].as_chunks::<16>();
+        let (d_chunks, d_rem) = dst[..n].as_chunks_mut::<8>();
+        for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
             let v = vreinterpretq_u16_u8(vld1q_u8(s));
             let lo = vshrq_n_u32::<16>(vmulq_n_u32(
                 vaddq_u32(vmovl_u16(vget_low_u16(v)), vdupq_n_u32(129)),
@@ -809,24 +713,23 @@ mod experimental {
             ));
             let packed16 = vcombine_u16(vmovn_u32(lo), vmovn_u32(hi));
             let packed8 = vmovn_u16(packed16);
-            let out: &mut [u8; 8] = (&mut dst[i..i + 8]).try_into().unwrap();
-            vst1_u8(out, packed8);
-            i += 8;
+            vst1_u8(d, packed8);
         }
-        for j in i..n {
-            let v = u16::from_ne_bytes([src[j * 2], src[j * 2 + 1]]);
-            dst[j] = ((v as u32 + 128) / 257) as u8;
+        for (s, d) in s_rem.as_chunks::<2>().0.iter().zip(d_rem.iter_mut()) {
+            let v = u16::from_ne_bytes(*s);
+            *d = ((v as u32 + 128) / 257) as u8;
         }
     }
 
     /// Normalize u8 using a rounded f32 reciprocal. 16 elements/iter.
+    #[cfg(feature = "experimental")]
     #[rite]
     pub(in crate::bytes) fn convert_u8_to_f32_row_neon(_t: NeonToken, src: &[u8], dst: &mut [u8]) {
         let scale = vdupq_n_f32(1.0 / 255.0);
         let n = src.len().min(dst.len() / 4);
-        let mut i = 0;
-        while i + 16 <= n {
-            let s: &[u8; 16] = src[i..i + 16].try_into().unwrap();
+        let (s_chunks, s_rem) = src[..n].as_chunks::<16>();
+        let (d_chunks, d_rem) = dst[..n * 4].as_chunks_mut::<64>();
+        for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
             let v = vld1q_u8(s);
             let w16lo = vmovl_u8(vget_low_u8(v));
             let w16hi = vmovl_high_u8(v);
@@ -836,86 +739,86 @@ mod experimental {
             let f1 = vmulq_f32(vcvtq_f32_u32(vmovl_high_u16(w16lo)), scale);
             let f2 = vmulq_f32(vcvtq_f32_u32(vmovl_u16(vget_low_u16(w16hi))), scale);
             let f3 = vmulq_f32(vcvtq_f32_u32(vmovl_high_u16(w16hi)), scale);
-            let base = i * 4;
-            let d0: &mut [u8; 16] = (&mut dst[base..base + 16]).try_into().unwrap();
+            let [d0, d1, d2, d3] = d.as_chunks_mut::<16>().0 else {
+                unreachable!()
+            };
             store_f32x4(_t, d0, f0);
-            let d1: &mut [u8; 16] = (&mut dst[base + 16..base + 32]).try_into().unwrap();
             store_f32x4(_t, d1, f1);
-            let d2: &mut [u8; 16] = (&mut dst[base + 32..base + 48]).try_into().unwrap();
             store_f32x4(_t, d2, f2);
-            let d3: &mut [u8; 16] = (&mut dst[base + 48..base + 64]).try_into().unwrap();
             store_f32x4(_t, d3, f3);
-            i += 16;
         }
-        for j in i..n {
-            dst[j * 4..j * 4 + 4].copy_from_slice(&(src[j] as f32 * (1.0 / 255.0)).to_ne_bytes());
+        for (&s, d) in s_rem.iter().zip(d_rem.as_chunks_mut::<4>().0.iter_mut()) {
+            *d = (s as f32 * (1.0 / 255.0)).to_ne_bytes();
         }
     }
 
     /// Normalize u16 using a rounded f32 reciprocal. 8 elements/iter.
+    #[cfg(feature = "experimental")]
     #[rite]
     pub(in crate::bytes) fn convert_u16_to_f32_row_neon(_t: NeonToken, src: &[u8], dst: &mut [u8]) {
         let scale = vdupq_n_f32(1.0 / 65535.0);
         let n = (src.len() / 2).min(dst.len() / 4);
-        let mut i = 0;
-        while i + 8 <= n {
-            let s: &[u8; 16] = src[i * 2..i * 2 + 16].try_into().unwrap();
+        let (s_chunks, s_rem) = src[..n * 2].as_chunks::<16>();
+        let (d_chunks, d_rem) = dst[..n * 4].as_chunks_mut::<32>();
+        for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
             let v = vreinterpretq_u16_u8(vld1q_u8(s));
             let f0 = vmulq_f32(vcvtq_f32_u32(vmovl_u16(vget_low_u16(v))), scale);
             let f1 = vmulq_f32(vcvtq_f32_u32(vmovl_high_u16(v)), scale);
-            let base = i * 4;
-            let d0: &mut [u8; 16] = (&mut dst[base..base + 16]).try_into().unwrap();
+            let [d0, d1] = d.as_chunks_mut::<16>().0 else {
+                unreachable!()
+            };
             store_f32x4(_t, d0, f0);
-            let d1: &mut [u8; 16] = (&mut dst[base + 16..base + 32]).try_into().unwrap();
             store_f32x4(_t, d1, f1);
-            i += 8;
         }
-        for j in i..n {
-            let v = u16::from_ne_bytes([src[j * 2], src[j * 2 + 1]]);
-            dst[j * 4..j * 4 + 4].copy_from_slice(&(v as f32 * (1.0 / 65535.0)).to_ne_bytes());
+        for (s, d) in s_rem
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .zip(d_rem.as_chunks_mut::<4>().0.iter_mut())
+        {
+            let v = u16::from_ne_bytes(*s);
+            *d = (v as f32 * (1.0 / 65535.0)).to_ne_bytes();
         }
     }
 
+    #[cfg(feature = "experimental")]
     #[rite]
     pub(in crate::bytes) fn convert_f32_to_u8_row_neon(t: NeonToken, src: &[u8], dst: &mut [u8]) {
         use magetypes::simd::generic::f32x4 as V;
         const CFG: u32 = magetypes::numerics::IntConvert::new().saturate_all().bits();
-        let (blocks, tail) = src.as_chunks::<16>();
+        let n = (src.len() / 4).min(dst.len());
+        let (blocks, tail) = src[..n * 4].as_chunks::<16>();
+        let (d_blocks, d_tail) = dst[..n].as_chunks_mut::<4>();
         let zero = V::zero_t(t);
         let one = V::splat_t(t, 1.0);
         let scale = V::splat_t(t, 255.0);
-        for (src, dst) in blocks.iter().zip(dst.as_chunks_mut::<4>().0) {
+        for (src, dst) in blocks.iter().zip(d_blocks) {
             let v = load_f32x4(t, src);
             let clamped = V::from_raw_t(t, vminq_f32(vmaxq_f32(v, zero.raw()), one.raw()));
             let converted = (clamped * scale).to_u8_with::<CFG>();
             dst.copy_from_slice(bytemuck::bytes_of(&converted));
         }
-        super::super::scalar::convert_f32_to_u8_row_scalar(
-            archmage::ScalarToken,
-            tail,
-            &mut dst[blocks.len() * 4..],
-        );
+        super::super::scalar::convert_f32_to_u8_row_scalar(archmage::ScalarToken, tail, d_tail);
     }
 
+    #[cfg(feature = "experimental")]
     #[rite]
     pub(in crate::bytes) fn convert_f32_to_u16_row_neon(t: NeonToken, src: &[u8], dst: &mut [u8]) {
         use magetypes::simd::generic::f32x4 as V;
         const CFG: u32 = magetypes::numerics::IntConvert::new().saturate_all().bits();
-        let (blocks, tail) = src.as_chunks::<16>();
+        let n = (src.len() / 4).min(dst.len() / 2);
+        let (blocks, tail) = src[..n * 4].as_chunks::<16>();
+        let (d_blocks, d_tail) = dst[..n * 2].as_chunks_mut::<8>();
         let zero = V::zero_t(t);
         let one = V::splat_t(t, 1.0);
         let scale = V::splat_t(t, 65535.0);
-        for (src, dst) in blocks.iter().zip(dst.as_chunks_mut::<8>().0) {
+        for (src, dst) in blocks.iter().zip(d_blocks) {
             let v = load_f32x4(t, src);
             let clamped = V::from_raw_t(t, vminq_f32(vmaxq_f32(v, zero.raw()), one.raw()));
             let converted = (clamped * scale).to_u16_with::<CFG>();
             dst.copy_from_slice(bytemuck::bytes_of(&converted));
         }
-        super::super::scalar::convert_f32_to_u16_row_scalar(
-            archmage::ScalarToken,
-            tail,
-            &mut dst[blocks.len() * 8..],
-        );
+        super::super::scalar::convert_f32_to_u16_row_scalar(archmage::ScalarToken, tail, d_tail);
     }
 
     // -----------------------------------------------------------------------
@@ -923,6 +826,7 @@ mod experimental {
     // -----------------------------------------------------------------------
 
     /// Lane mask selecting only the alpha lane (lane 3).
+    #[cfg(feature = "experimental")]
     #[rite]
     fn alpha_lane_mask(_t: NeonToken) -> uint32x4_t {
         let m: [u32; 4] = [0, 0, 0, u32::MAX];
@@ -930,6 +834,7 @@ mod experimental {
     }
 
     /// `C' = C * A`, alpha preserved.
+    #[cfg(feature = "experimental")]
     #[rite]
     fn premul_px(_t: NeonToken, v: float32x4_t, keep_a: uint32x4_t) -> float32x4_t {
         vbslq_f32(keep_a, v, vmulq_laneq_f32::<3>(v, v))
@@ -939,6 +844,7 @@ mod experimental {
     ///
     /// Branchless: the scalar path's `if a == 0.0` becomes a vceqzq_f32 mask
     /// plus a select, which is what makes this worth vectorizing at all.
+    #[cfg(feature = "experimental")]
     #[rite]
     fn unpremul_px(_t: NeonToken, v: float32x4_t, keep_a: uint32x4_t) -> float32x4_t {
         let a = vdupq_laneq_f32::<3>(v);
@@ -948,15 +854,16 @@ mod experimental {
         vbslq_f32(zero_mask, vdupq_n_f32(0.0), vbslq_f32(keep_a, v, scaled))
     }
 
+    #[cfg(feature = "experimental")]
     #[rite]
     pub(in crate::bytes) fn premul_f32_row_neon(_t: NeonToken, buf: &mut [u8]) {
         let keep_a = alpha_lane_mask(_t);
-        for px in buf.as_chunks_mut::<16>().0.iter_mut() {
-            let px: &mut [u8; 16] = px.try_into().unwrap();
+        for px in buf.as_chunks_mut::<16>().0 {
             store_f32x4(_t, px, premul_px(_t, load_f32x4(_t, px), keep_a));
         }
     }
 
+    #[cfg(feature = "experimental")]
     #[rite]
     pub(in crate::bytes) fn premul_f32_copy_row_neon(_t: NeonToken, src: &[u8], dst: &mut [u8]) {
         let keep_a = alpha_lane_mask(_t);
@@ -964,10 +871,8 @@ mod experimental {
             .as_chunks::<16>()
             .0
             .iter()
-            .zip(dst.as_chunks_mut::<16>().0.iter_mut())
+            .zip(dst.as_chunks_mut::<16>().0)
         {
-            let s: &[u8; 16] = s.try_into().unwrap();
-            let d: &mut [u8; 16] = d.try_into().unwrap();
             store_f32x4(_t, d, premul_px(_t, load_f32x4(_t, s), keep_a));
         }
     }
@@ -976,6 +881,7 @@ mod experimental {
     ///
     /// Avoids vld4q_f32 (which needs an f32-aligned `&[f32; 16]`; our buffers
     /// are `&[u8]`) and lets one vdivq_f32 serve four pixels instead of one.
+    #[cfg(feature = "experimental")]
     #[rite]
     fn transpose4(
         _t: NeonToken,
@@ -997,6 +903,7 @@ mod experimental {
     }
 
     /// Unpremultiply 4 pixels held as planes. One divide serves all four.
+    #[cfg(feature = "experimental")]
     #[rite]
     fn unpremul_planes(
         _t: NeonToken,
@@ -1018,59 +925,65 @@ mod experimental {
         )
     }
 
+    #[cfg(feature = "experimental")]
     #[rite]
     pub(in crate::bytes) fn unpremul_f32_row_neon(_t: NeonToken, buf: &mut [u8]) {
         let keep_a = alpha_lane_mask(_t);
-        let mut i = 0;
-        let n = buf.len();
+        let (chunks, rem) = buf.as_chunks_mut::<64>();
         // 4 pixels (64 bytes) per iteration: one vdivq_f32 instead of four.
-        while i + 64 <= n {
-            let p0 = load_f32x4(_t, buf[i..i + 16].try_into().unwrap());
-            let p1 = load_f32x4(_t, buf[i + 16..i + 32].try_into().unwrap());
-            let p2 = load_f32x4(_t, buf[i + 32..i + 48].try_into().unwrap());
-            let p3 = load_f32x4(_t, buf[i + 48..i + 64].try_into().unwrap());
+        for chunk in chunks {
+            let [c0, c1, c2, c3] = chunk.as_chunks_mut::<16>().0 else {
+                unreachable!()
+            };
+            let p0 = load_f32x4(_t, c0);
+            let p1 = load_f32x4(_t, c1);
+            let p2 = load_f32x4(_t, c2);
+            let p3 = load_f32x4(_t, c3);
             let (r, g, b, a) = transpose4(_t, p0, p1, p2, p3);
             let (r, g, b, a) = unpremul_planes(_t, r, g, b, a);
             let (q0, q1, q2, q3) = transpose4(_t, r, g, b, a);
-            store_f32x4(_t, (&mut buf[i..i + 16]).try_into().unwrap(), q0);
-            store_f32x4(_t, (&mut buf[i + 16..i + 32]).try_into().unwrap(), q1);
-            store_f32x4(_t, (&mut buf[i + 32..i + 48]).try_into().unwrap(), q2);
-            store_f32x4(_t, (&mut buf[i + 48..i + 64]).try_into().unwrap(), q3);
-            i += 64;
+            store_f32x4(_t, c0, q0);
+            store_f32x4(_t, c1, q1);
+            store_f32x4(_t, c2, q2);
+            store_f32x4(_t, c3, q3);
         }
-        for px in buf[i..].as_chunks_mut::<16>().0.iter_mut() {
-            let px: &mut [u8; 16] = px.try_into().unwrap();
+        for px in rem.as_chunks_mut::<16>().0 {
             store_f32x4(_t, px, unpremul_px(_t, load_f32x4(_t, px), keep_a));
         }
     }
 
+    #[cfg(feature = "experimental")]
     #[rite]
     pub(in crate::bytes) fn unpremul_f32_copy_row_neon(_t: NeonToken, src: &[u8], dst: &mut [u8]) {
         let keep_a = alpha_lane_mask(_t);
         let n = src.len().min(dst.len());
-        let mut i = 0;
-        while i + 64 <= n {
-            let p0 = load_f32x4(_t, src[i..i + 16].try_into().unwrap());
-            let p1 = load_f32x4(_t, src[i + 16..i + 32].try_into().unwrap());
-            let p2 = load_f32x4(_t, src[i + 32..i + 48].try_into().unwrap());
-            let p3 = load_f32x4(_t, src[i + 48..i + 64].try_into().unwrap());
+        let (s_chunks, s_rem) = src[..n].as_chunks::<64>();
+        let (d_chunks, d_rem) = dst[..n].as_chunks_mut::<64>();
+        for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
+            let [s0, s1, s2, s3] = s.as_chunks::<16>().0 else {
+                unreachable!()
+            };
+            let [d0, d1, d2, d3] = d.as_chunks_mut::<16>().0 else {
+                unreachable!()
+            };
+            let p0 = load_f32x4(_t, s0);
+            let p1 = load_f32x4(_t, s1);
+            let p2 = load_f32x4(_t, s2);
+            let p3 = load_f32x4(_t, s3);
             let (r, g, b, a) = transpose4(_t, p0, p1, p2, p3);
             let (r, g, b, a) = unpremul_planes(_t, r, g, b, a);
             let (q0, q1, q2, q3) = transpose4(_t, r, g, b, a);
-            store_f32x4(_t, (&mut dst[i..i + 16]).try_into().unwrap(), q0);
-            store_f32x4(_t, (&mut dst[i + 16..i + 32]).try_into().unwrap(), q1);
-            store_f32x4(_t, (&mut dst[i + 32..i + 48]).try_into().unwrap(), q2);
-            store_f32x4(_t, (&mut dst[i + 48..i + 64]).try_into().unwrap(), q3);
-            i += 64;
+            store_f32x4(_t, d0, q0);
+            store_f32x4(_t, d1, q1);
+            store_f32x4(_t, d2, q2);
+            store_f32x4(_t, d3, q3);
         }
-        for (s, d) in src[i..]
+        for (s, d) in s_rem
             .as_chunks::<16>()
             .0
             .iter()
-            .zip(dst[i..].as_chunks_mut::<16>().0.iter_mut())
+            .zip(d_rem.as_chunks_mut::<16>().0)
         {
-            let s: &[u8; 16] = s.try_into().unwrap();
-            let d: &mut [u8; 16] = d.try_into().unwrap();
             store_f32x4(_t, d, unpremul_px(_t, load_f32x4(_t, s), keep_a));
         }
     }
@@ -1087,6 +1000,7 @@ mod experimental {
             }
         };
     }
+    #[cfg(feature = "experimental")]
     macro_rules! neon_inplace_impl {
         ($name:ident, $row:ident) => {
             #[arcane]
@@ -1098,13 +1012,21 @@ mod experimental {
 
     neon_copy_impl!(convert_u8_to_u16_impl_neon, convert_u8_to_u16_row_neon);
     neon_copy_impl!(convert_u16_to_u8_impl_neon, convert_u16_to_u8_row_neon);
+    #[cfg(feature = "experimental")]
     neon_copy_impl!(convert_u8_to_f32_impl_neon, convert_u8_to_f32_row_neon);
+    #[cfg(feature = "experimental")]
     neon_copy_impl!(convert_f32_to_u8_impl_neon, convert_f32_to_u8_row_neon);
+    #[cfg(feature = "experimental")]
     neon_copy_impl!(convert_u16_to_f32_impl_neon, convert_u16_to_f32_row_neon);
+    #[cfg(feature = "experimental")]
     neon_copy_impl!(convert_f32_to_u16_impl_neon, convert_f32_to_u16_row_neon);
+    #[cfg(feature = "experimental")]
     neon_copy_impl!(premul_f32_copy_impl_neon, premul_f32_copy_row_neon);
+    #[cfg(feature = "experimental")]
     neon_copy_impl!(unpremul_f32_copy_impl_neon, unpremul_f32_copy_row_neon);
+    #[cfg(feature = "experimental")]
     neon_inplace_impl!(premul_f32_impl_neon, premul_f32_row_neon);
+    #[cfg(feature = "experimental")]
     neon_inplace_impl!(unpremul_f32_impl_neon, unpremul_f32_row_neon);
 
     // -----------------------------------------------------------------------
@@ -1124,9 +1046,7 @@ mod experimental {
                 ss: usize,
                 ds: usize,
             ) {
-                for y in 0..h {
-                    $row(t, &src[y * ss..][..w * $sb], &mut dst[y * ds..][..w * $db]);
-                }
+                strided_copy!($row, t, src, dst, w, h, ss, ds, $sb, $db);
             }
         };
     }
@@ -1143,36 +1063,42 @@ mod experimental {
         2,
         1
     );
+    #[cfg(feature = "experimental")]
     neon_copy_strided!(
         convert_u8_to_f32_strided_neon,
         convert_u8_to_f32_row_neon,
         1,
         4
     );
+    #[cfg(feature = "experimental")]
     neon_copy_strided!(
         convert_f32_to_u8_strided_neon,
         convert_f32_to_u8_row_neon,
         4,
         1
     );
+    #[cfg(feature = "experimental")]
     neon_copy_strided!(
         convert_u16_to_f32_strided_neon,
         convert_u16_to_f32_row_neon,
         2,
         4
     );
+    #[cfg(feature = "experimental")]
     neon_copy_strided!(
         convert_f32_to_u16_strided_neon,
         convert_f32_to_u16_row_neon,
         4,
         2
     );
+    #[cfg(feature = "experimental")]
     neon_copy_strided!(
         premul_f32_copy_strided_neon,
         premul_f32_copy_row_neon,
         16,
         16
     );
+    #[cfg(feature = "experimental")]
     neon_copy_strided!(
         unpremul_f32_copy_strided_neon,
         unpremul_f32_copy_row_neon,
@@ -1180,6 +1106,7 @@ mod experimental {
         16
     );
 
+    #[cfg(feature = "experimental")]
     #[arcane]
     pub(in crate::bytes) fn premul_f32_strided_neon(
         t: NeonToken,
@@ -1188,11 +1115,10 @@ mod experimental {
         h: usize,
         stride: usize,
     ) {
-        for y in 0..h {
-            premul_f32_row_neon(t, &mut buf[y * stride..][..w * 16]);
-        }
+        strided_inplace!(premul_f32_row_neon, t, buf, w, h, stride, 16);
     }
 
+    #[cfg(feature = "experimental")]
     #[arcane]
     pub(in crate::bytes) fn unpremul_f32_strided_neon(
         t: NeonToken,
@@ -1201,11 +1127,8 @@ mod experimental {
         h: usize,
         stride: usize,
     ) {
-        for y in 0..h {
-            unpremul_f32_row_neon(t, &mut buf[y * stride..][..w * 16]);
-        }
+        strided_inplace!(unpremul_f32_row_neon, t, buf, w, h, stride, 16);
     }
 }
 
-#[cfg(feature = "experimental")]
-pub(super) use experimental::*;
+pub(super) use sample_ops::*;

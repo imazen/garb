@@ -1,23 +1,29 @@
 # Changelog
 
-## [Unreleased]
-
-Prepared package version: **0.2.9**. Publication awaits README approval and release gates.
-
-### QUEUED BREAKING CHANGES
-
-- Remove Cargo features `experimental`, `rgb`, and `imgref` (and their gated modules/traits/functions: `garb::deinterleave`, `garb::typed_rgb`, `garb::imgref`, `ConvertTo`, `ConvertInplace`, `convert`, `convert_inplace`, `ConvertImage`, `ConvertImageInplace`, `convert_imgref`, `convert_imgref_inplace`, and all `experimental` `garb::bytes` functions) in `0.3.0`, narrowing `garb` to its core `garb::bytes` SIMD byte-swizzle surface (`std` feature only) with `archmage` as its sole dependency.
+## [0.2.9] - 2026-12-01
 
 ### Deprecated
 
-- Deprecated Cargo features `experimental`, `rgb`, and `imgref` ahead of `0.3.0` removal: enabling any of those features now emits a compiler deprecation warning even when none of their functions are called, and all gated modules, traits, and functions carry `#[deprecated(since = "0.2.9")]` migration notes (`zenpixels-convert` for depth/luma/alpha, `garb::bytes` / `*_strided` for `rgb` / `imgref`). Default `garb` (`garb::bytes` byte swizzles) has zero promotions, zero warnings, and zero breaking changes relative to `0.2.8`.
+- f32 depth conversion and RGBA premultiply/unpremultiply, including strided
+  byte calls and the `rgb` and `imgref` wrappers, are deprecated for removal
+  in 0.3.0. Use `zenpixels-convert` for float pixel conversion.
+- The `deinterleave` module, including its chunk callbacks, is deprecated
+  for removal in 0.3.0. Use planar pixel APIs in `zenpixels` and
+  `zenpixels-convert` when migrating.
 
 ### Added
 
+- Gray layout conversions, BT.601/709/2020 weighted luma, u8/u16 depth
+  conversion, and u8 RGBA/BGRA alpha premultiplication are available at their
+  existing `garb::bytes` paths in every build. Gray and luma wrappers need
+  only their corresponding `rgb` or `imgref` feature. Packed integer formats
+  continue to use `experimental`.
+- Versioned `examples/downstream_codegen.rs`, `benchmarks/codegen_vs_028_2026-11-21.md`, and `just asm-{v3,v4,neon,wasm128,wasm128-relaxed,all}` recipes (`cargo-show-asm` under full LTO) to audit 5-tier SIMD assembly across all downstream-exercised `garb::bytes` functions.
 - WASM SIMD128 depth conversion, packed RGB-to-planar, and f32 RGBA alpha kernels.
 
 ### Fixed
 
+- Preserve RGBA and BGRA channel order on big-endian hosts and return `PixelCountMismatch` when a packed conversion's destination size overflows (`cc8eae35`).
 - Gate x86 AVX2 module behind `all(target_arch = "x86_64", target_feature = "sse2")` so soft-float `x86_64-unknown-none` builds cleanly.
 - Unpremultiplying f32 RGBA now returns four positive zeros wherever alpha is either signed zero, including odd tails and strided rows.
 
@@ -31,8 +37,8 @@ Prepared package version: **0.2.9**. Publication awaits README approval and rele
 
 ### Changed
 
-- Upgrade `archmage` and `magetypes` to `0.9.33`.
-- Upgrade `archmage` and `magetypes` to published crates.io `0.9.32` (removing git patches) and exclude repo-local metadata (`CLAUDE.md`, `AGENTS.md`, `README.md`, `apidoc/`, `.zenbench/`) from published crate archives.
+- Eliminate all runtime slice bounds checks and `slice_index_fail` landing pads (`32 -> 0` across all 19 downstream-exercised `garb::bytes` functions on `x86-64-v3`), unlock 4× AVX2 unrolling on cross-bpp swizzles (`rgba_to_rgb` `1.32×` faster in L2 at `77.6 GiB/s` and `1.19×` at `2 MiB`; `rgb_to_rgba` `1.57×` faster in L1 and `1.80×` faster in L2 at `135 GiB/s` via `96B->128B` `vpermd`; `gray_alpha_to_rgba` `2.01×` faster in L2 at `155 GiB/s`), cut `rgb_to_bgr` (`-93` insns) / NEON (`-48` to `-139` insns) / WASM128 (`-19` to `-111` insns) code size via `as_chunks` and bounded tails, and fuse contiguous `stride == width * bpp` strided calls into a single SIMD sweep (`4.97×` faster on contiguous `19×64` strided rows, `1.76×` faster on padded `64×64` strided rows, `-84` insns on `rgba_to_rgb_strided`).
+- Upgrade `archmage` and `magetypes` to published crates.io `0.9.33` (removing git patches) and exclude repo-local metadata (`CLAUDE.md`, `AGENTS.md`, `README.md`, `apidoc/`, `.zenbench/`) from published crate archives.
 - Switch float depth conversion to the same f32 reciprocal multiply and nearest-even quantization on every tier. Integer normalization stays within 1 ULP of division. Quantization can change by one code at half-code boundaries; NaN still maps to zero.
 
 

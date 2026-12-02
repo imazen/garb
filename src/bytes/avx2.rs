@@ -1,6 +1,6 @@
 use archmage::prelude::*;
 
-use super::swap_br_u32;
+use super::swap_br_pixel;
 
 // ===========================================================================
 // SIMD constants
@@ -36,8 +36,19 @@ const RGB_TO_RGBA_SHUF_AVX: [i8; 32] = [
     7, 8, -128, 9, 10, 11, -128,
 ];
 
+// Aligns 24 RGB bytes at offsets 0..24 of a 32B load into bytes 0..12 of each 128b lane.
 const RGB_ALIGN_PERM_AVX: [i8; 32] = [
     0, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0, 5, 0, 0, 0, 6, 0, 0, 0,
+];
+
+// Aligns 24 RGB bytes at offsets 8..32 of a 32B load (`s96[64..96]`) into bytes 0..12 of each lane.
+const RGB_ALIGN_PERM_TAIL32_AVX: [i8; 32] = [
+    2, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0, 5, 0, 0, 0, 5, 0, 0, 0, 6, 0, 0, 0, 7, 0, 0, 0, 7, 0, 0, 0,
+];
+
+// Aligns `load_rgb24_lanes` (`lo = s[0..16]`, `hi = s[8..24]`) into bytes 0..12 of each lane.
+const RGB_ALIGN_PERM_24_AVX: [i8; 32] = [
+    0, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 5, 0, 0, 0, 6, 0, 0, 0, 7, 0, 0, 0, 7, 0, 0, 0,
 ];
 
 // 3bpp swap shuffle: reverse bytes 0↔2 in each 3-byte group (4 pixels per 16 bytes)
@@ -128,19 +139,19 @@ const GA_EXPAND_ALPHA_FIRST_MASK_AVX: [i8; 32] = [
 #[rite]
 pub(super) fn swap_br_row_v3(_token: X64V3Token, row: &mut [u8]) {
     let mask = _mm256_loadu_si256(&BR_SHUF_MASK_AVX);
-    let n = row.len();
-    let mut i = 0;
-    while i + 32 <= n {
-        let arr: &[u8; 32] = row[i..i + 32].try_into().unwrap();
-        let v = _mm256_loadu_si256(arr);
+    let (chunks, rem) = row.as_chunks_mut::<32>();
+    for chunk in chunks {
+        let v = _mm256_loadu_si256(chunk);
         let shuffled = _mm256_shuffle_epi8(v, mask);
-        let out: &mut [u8; 32] = (&mut row[i..i + 32]).try_into().unwrap();
-        _mm256_storeu_si256(out, shuffled);
-        i += 32;
+        _mm256_storeu_si256(chunk, shuffled);
     }
-    for px in row[i..].as_chunks_mut::<4>().0 {
-        let v = u32::from_ne_bytes([px[0], px[1], px[2], px[3]]);
-        px.copy_from_slice(&swap_br_u32(v).to_ne_bytes());
+    let rem_px = rem.as_chunks_mut::<4>().0;
+    #[expect(
+        clippy::needless_range_loop,
+        reason = "index counter exposes <8 bound to ScalarEvolution for branchless masked tail"
+    )]
+    for j in 0..rem_px.len() {
+        rem_px[j] = swap_br_pixel(rem_px[j]);
     }
 }
 
@@ -148,104 +159,146 @@ pub(super) fn swap_br_row_v3(_token: X64V3Token, row: &mut [u8]) {
 pub(super) fn copy_swap_br_row_v3(_token: X64V3Token, src: &[u8], dst: &mut [u8]) {
     let mask = _mm256_loadu_si256(&BR_SHUF_MASK_AVX);
     let n = src.len().min(dst.len());
-    let mut i = 0;
-    while i + 32 <= n {
-        let s: &[u8; 32] = src[i..i + 32].try_into().unwrap();
+    let (s_chunks, s_rem) = src[..n].as_chunks::<32>();
+    let (d_chunks, d_rem) = dst[..n].as_chunks_mut::<32>();
+    for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
         let v = _mm256_loadu_si256(s);
         let shuffled = _mm256_shuffle_epi8(v, mask);
-        let d: &mut [u8; 32] = (&mut dst[i..i + 32]).try_into().unwrap();
         _mm256_storeu_si256(d, shuffled);
-        i += 32;
     }
-    for (s, d) in src[i..]
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .zip(dst[i..].as_chunks_mut::<4>().0.iter_mut())
-    {
-        let v = u32::from_ne_bytes([s[0], s[1], s[2], s[3]]);
-        d.copy_from_slice(&swap_br_u32(v).to_ne_bytes());
+    let s_px = s_rem.as_chunks::<4>().0;
+    let d_px = d_rem.as_chunks_mut::<4>().0;
+    for (s, d) in s_px.iter().zip(d_px.iter_mut()) {
+        *d = swap_br_pixel(*s);
     }
 }
 
 #[rite]
 pub(super) fn fill_alpha_row_v3(_token: X64V3Token, row: &mut [u8]) {
     let alpha = _mm256_loadu_si256(&ALPHA_FF_MASK_AVX);
-    let n = row.len();
-    let mut i = 0;
-    while i + 32 <= n {
-        let arr: &[u8; 32] = row[i..i + 32].try_into().unwrap();
-        let v = _mm256_loadu_si256(arr);
+    let (chunks, rem) = row.as_chunks_mut::<32>();
+    for chunk in chunks {
+        let v = _mm256_loadu_si256(chunk);
         let result = _mm256_or_si256(v, alpha);
-        let out: &mut [u8; 32] = (&mut row[i..i + 32]).try_into().unwrap();
-        _mm256_storeu_si256(out, result);
-        i += 32;
+        _mm256_storeu_si256(chunk, result);
     }
-    for px in row[i..].as_chunks_mut::<4>().0 {
-        let v = u32::from_ne_bytes([px[0], px[1], px[2], px[3]]);
-        px.copy_from_slice(&(v | 0xFF00_0000).to_ne_bytes());
-    }
-}
-
-#[rite]
-pub(super) fn rgb_to_bgra_row_v3(_token: X64V3Token, src: &[u8], dst: &mut [u8]) {
-    let perm = _mm256_loadu_si256(&RGB_ALIGN_PERM_AVX);
-    let shuf = _mm256_loadu_si256(&RGB_TO_BGRA_SHUF_AVX);
-    let alpha = _mm256_loadu_si256(&ALPHA_FF_MASK_AVX);
-    let (slen, dlen) = (src.len(), dst.len());
-    let (mut is, mut id) = (0, 0);
-    while is + 32 <= slen && id + 32 <= dlen {
-        let s: &[u8; 32] = src[is..is + 32].try_into().unwrap();
-        let rgb = _mm256_loadu_si256(s);
-        let aligned = _mm256_permutevar8x32_epi32(rgb, perm);
-        let bgr0 = _mm256_shuffle_epi8(aligned, shuf);
-        let bgra = _mm256_or_si256(bgr0, alpha);
-        let d: &mut [u8; 32] = (&mut dst[id..id + 32]).try_into().unwrap();
-        _mm256_storeu_si256(d, bgra);
-        is += 24;
-        id += 32;
-    }
-    for (s, d) in src[is..]
-        .as_chunks::<3>()
-        .0
-        .iter()
-        .zip(dst[id..].as_chunks_mut::<4>().0.iter_mut())
-    {
-        d.copy_from_slice(
-            &(s[2] as u32 | ((s[1] as u32) << 8) | ((s[0] as u32) << 16) | 0xFF00_0000)
-                .to_ne_bytes(),
-        );
+    let rem_px = rem.as_chunks_mut::<4>().0;
+    #[expect(
+        clippy::needless_range_loop,
+        reason = "index counter exposes <8 bound to ScalarEvolution for branchless masked tail"
+    )]
+    for j in 0..rem_px.len() {
+        let v = u32::from_ne_bytes(rem_px[j]);
+        rem_px[j] = (v | 0xFF00_0000).to_ne_bytes();
     }
 }
 
 #[rite]
-pub(super) fn rgb_to_rgba_row_v3(_token: X64V3Token, src: &[u8], dst: &mut [u8]) {
-    let perm = _mm256_loadu_si256(&RGB_ALIGN_PERM_AVX);
-    let shuf = _mm256_loadu_si256(&RGB_TO_RGBA_SHUF_AVX);
-    let alpha = _mm256_loadu_si256(&ALPHA_FF_MASK_AVX);
-    let (slen, dlen) = (src.len(), dst.len());
-    let (mut is, mut id) = (0, 0);
-    while is + 32 <= slen && id + 32 <= dlen {
-        let s: &[u8; 32] = src[is..is + 32].try_into().unwrap();
-        let rgb = _mm256_loadu_si256(s);
-        let aligned = _mm256_permutevar8x32_epi32(rgb, perm);
-        let rgba0 = _mm256_shuffle_epi8(aligned, shuf);
-        let rgba = _mm256_or_si256(rgba0, alpha);
-        let d: &mut [u8; 32] = (&mut dst[id..id + 32]).try_into().unwrap();
-        _mm256_storeu_si256(d, rgba);
-        is += 24;
-        id += 32;
-    }
-    for (s, d) in src[is..]
-        .as_chunks::<3>()
-        .0
-        .iter()
-        .zip(dst[id..].as_chunks_mut::<4>().0.iter_mut())
-    {
-        d.copy_from_slice(
-            &(s[0] as u32 | ((s[1] as u32) << 8) | ((s[2] as u32) << 16) | 0xFF00_0000)
-                .to_ne_bytes(),
+#[inline(always)]
+fn expand_rgb_3to4_blocks_v3(
+    _token: X64V3Token,
+    src: &[u8],
+    dst: &mut [u8],
+    shuf_tbl: &[i8; 32],
+    alpha_tbl: &[i8; 32],
+) -> usize {
+    let perm0 = _mm256_loadu_si256(&RGB_ALIGN_PERM_AVX);
+    let perm3 = _mm256_loadu_si256(&RGB_ALIGN_PERM_TAIL32_AVX);
+    let perm24 = _mm256_loadu_si256(&RGB_ALIGN_PERM_24_AVX);
+    let shuf = _mm256_loadu_si256(shuf_tbl);
+    let alpha = _mm256_loadu_si256(alpha_tbl);
+
+    let (s96, _) = src.as_chunks::<96>();
+    let (d128, _) = dst.as_chunks_mut::<128>();
+    let quad_blocks = s96.len().min(d128.len());
+    for (s, d) in s96.iter().zip(d128.iter_mut()) {
+        let s0: &[u8; 32] = s[0..32].try_into().unwrap();
+        let s1: &[u8; 32] = s[24..56].try_into().unwrap();
+        let s2: &[u8; 32] = s[48..80].try_into().unwrap();
+        let s3: &[u8; 32] = s[64..96].try_into().unwrap();
+        let (d0, d_rest) = d.split_first_chunk_mut::<32>().unwrap();
+        let (d1, d_rest) = d_rest.split_first_chunk_mut::<32>().unwrap();
+        let (d2, d_rest) = d_rest.split_first_chunk_mut::<32>().unwrap();
+        let d3: &mut [u8; 32] = d_rest.try_into().unwrap();
+
+        let r0 = _mm256_or_si256(
+            _mm256_shuffle_epi8(
+                _mm256_permutevar8x32_epi32(_mm256_loadu_si256(s0), perm0),
+                shuf,
+            ),
+            alpha,
         );
+        let r1 = _mm256_or_si256(
+            _mm256_shuffle_epi8(
+                _mm256_permutevar8x32_epi32(_mm256_loadu_si256(s1), perm0),
+                shuf,
+            ),
+            alpha,
+        );
+        let r2 = _mm256_or_si256(
+            _mm256_shuffle_epi8(
+                _mm256_permutevar8x32_epi32(_mm256_loadu_si256(s2), perm0),
+                shuf,
+            ),
+            alpha,
+        );
+        let r3 = _mm256_or_si256(
+            _mm256_shuffle_epi8(
+                _mm256_permutevar8x32_epi32(_mm256_loadu_si256(s3), perm3),
+                shuf,
+            ),
+            alpha,
+        );
+        _mm256_storeu_si256(d0, r0);
+        _mm256_storeu_si256(d1, r1);
+        _mm256_storeu_si256(d2, r2);
+        _mm256_storeu_si256(d3, r3);
+    }
+
+    let mut done8 = quad_blocks * 4;
+    if let (Some(sr), Some(dr)) = (
+        src.get(quad_blocks * 96..),
+        dst.get_mut(quad_blocks * 128..),
+    ) {
+        let (s24, _) = sr.as_chunks::<24>();
+        let (d32, _) = dr.as_chunks_mut::<32>();
+        for (s, d) in s24.iter().zip(d32.iter_mut()).take(3) {
+            let lo = _mm_loadu_si128(s.first_chunk::<16>().unwrap());
+            let hi = _mm_loadu_si128(s.last_chunk::<16>().unwrap());
+            let aligned = _mm256_permutevar8x32_epi32(_mm256_set_m128i(hi, lo), perm24);
+            let out = _mm256_or_si256(_mm256_shuffle_epi8(aligned, shuf), alpha);
+            _mm256_storeu_si256(d, out);
+            done8 += 1;
+        }
+    }
+    done8
+}
+
+#[rite]
+pub(super) fn rgb_to_bgra_row_v3(token: X64V3Token, src: &[u8], dst: &mut [u8]) {
+    let blocks =
+        expand_rgb_3to4_blocks_v3(token, src, dst, &RGB_TO_BGRA_SHUF_AVX, &ALPHA_FF_MASK_AVX);
+    if let (Some(sr), Some(dr)) = (src.get(blocks * 24..), dst.get_mut(blocks * 32..)) {
+        let s_px = sr.as_chunks::<3>().0;
+        let d_px = dr.as_chunks_mut::<4>().0;
+        for (s, d) in s_px.iter().zip(d_px.iter_mut()).take(7) {
+            *d = (s[2] as u32 | ((s[1] as u32) << 8) | ((s[0] as u32) << 16) | 0xFF00_0000)
+                .to_ne_bytes();
+        }
+    }
+}
+
+#[rite]
+pub(super) fn rgb_to_rgba_row_v3(token: X64V3Token, src: &[u8], dst: &mut [u8]) {
+    let blocks =
+        expand_rgb_3to4_blocks_v3(token, src, dst, &RGB_TO_RGBA_SHUF_AVX, &ALPHA_FF_MASK_AVX);
+    if let (Some(sr), Some(dr)) = (src.get(blocks * 24..), dst.get_mut(blocks * 32..)) {
+        let s_px = sr.as_chunks::<3>().0;
+        let d_px = dr.as_chunks_mut::<4>().0;
+        for (s, d) in s_px.iter().zip(d_px.iter_mut()).take(7) {
+            *d = (s[0] as u32 | ((s[1] as u32) << 8) | ((s[2] as u32) << 16) | 0xFF00_0000)
+                .to_ne_bytes();
+        }
     }
 }
 
@@ -253,50 +306,52 @@ pub(super) fn rgb_to_rgba_row_v3(_token: X64V3Token, src: &[u8], dst: &mut [u8])
 pub(super) fn gray_to_4bpp_row_v3(_token: X64V3Token, src: &[u8], dst: &mut [u8]) {
     let expand = _mm256_loadu_si256(&GRAY_EXPAND_MASK_AVX);
     let alpha = _mm256_loadu_si256(&ALPHA_FF_MASK_AVX);
-    let (slen, dlen) = (src.len(), dst.len());
-    let (mut is, mut id) = (0, 0);
-    while is + 8 <= slen && id + 32 <= dlen {
-        let gray8 = u64::from_ne_bytes(src[is..is + 8].try_into().unwrap());
+    let (s_chunks, _) = src.as_chunks::<8>();
+    let (d_chunks, _) = dst.as_chunks_mut::<32>();
+    let blocks = s_chunks.len().min(d_chunks.len());
+    for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
+        let gray8 = u64::from_ne_bytes(*s);
         let grays = _mm256_set1_epi64x(gray8 as i64);
         let expanded = _mm256_shuffle_epi8(grays, expand);
         let bgra = _mm256_or_si256(expanded, alpha);
-        let d: &mut [u8; 32] = (&mut dst[id..id + 32]).try_into().unwrap();
         _mm256_storeu_si256(d, bgra);
-        is += 8;
-        id += 32;
     }
-    for (&v, d) in src[is..]
-        .iter()
-        .zip(dst[id..].as_chunks_mut::<4>().0.iter_mut())
-    {
-        let g = v as u32;
-        d.copy_from_slice(&(g | (g << 8) | (g << 16) | 0xFF00_0000).to_ne_bytes());
+    if let (Some(s_rem), Some(d_rem)) = (src.get(blocks * 8..), dst.get_mut(blocks * 32..)) {
+        for (&v, d) in s_rem
+            .iter()
+            .zip(d_rem.as_chunks_mut::<4>().0.iter_mut())
+            .take(7)
+        {
+            let g = v as u32;
+            *d = (g | (g << 8) | (g << 16) | 0xFF00_0000).to_ne_bytes();
+        }
     }
 }
 
 #[rite]
 pub(super) fn gray_alpha_to_4bpp_row_v3(_token: X64V3Token, src: &[u8], dst: &mut [u8]) {
     let expand = _mm256_loadu_si256(&GA_EXPAND_MASK_AVX);
-    let (slen, dlen) = (src.len(), dst.len());
-    let (mut is, mut id) = (0, 0);
-    while is + 16 <= slen && id + 32 <= dlen {
-        let lo = u64::from_ne_bytes(src[is..is + 8].try_into().unwrap());
-        let hi = u64::from_ne_bytes(src[is + 8..is + 16].try_into().unwrap());
+    let (s_chunks, _) = src.as_chunks::<16>();
+    let (d_chunks, _) = dst.as_chunks_mut::<32>();
+    let blocks = s_chunks.len().min(d_chunks.len());
+    for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
+        let lo = u64::from_ne_bytes([s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]]);
+        let hi = u64::from_ne_bytes([s[8], s[9], s[10], s[11], s[12], s[13], s[14], s[15]]);
         let gas = _mm256_set_epi64x(hi as i64, lo as i64, hi as i64, lo as i64);
         let bgra = _mm256_shuffle_epi8(gas, expand);
-        let d: &mut [u8; 32] = (&mut dst[id..id + 32]).try_into().unwrap();
         _mm256_storeu_si256(d, bgra);
-        is += 16;
-        id += 32;
     }
-    for (ga, d) in src[is..]
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .zip(dst[id..].as_chunks_mut::<4>().0.iter_mut())
-    {
-        let g = ga[0] as u32;
-        d.copy_from_slice(&(g | (g << 8) | (g << 16) | ((ga[1] as u32) << 24)).to_ne_bytes());
+    if let (Some(s_rem), Some(d_rem)) = (src.get(blocks * 16..), dst.get_mut(blocks * 32..)) {
+        for (ga, d) in s_rem
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .zip(d_rem.as_chunks_mut::<4>().0.iter_mut())
+            .take(7)
+        {
+            let g = ga[0] as u32;
+            *d = (g | (g << 8) | (g << 16) | ((ga[1] as u32) << 24)).to_ne_bytes();
+        }
     }
 }
 
@@ -304,20 +359,26 @@ pub(super) fn gray_alpha_to_4bpp_row_v3(_token: X64V3Token, src: &[u8], dst: &mu
 #[rite]
 pub(super) fn swap_bgr_row_v3(_token: X64V3Token, row: &mut [u8]) {
     let mask = _mm_loadu_si128(&BGR_SWAP_SHUF_SSE);
-    let n = row.len();
     let mut i = 0;
-    while i + 16 <= n {
-        let arr: &[u8; 16] = row[i..i + 16].try_into().unwrap();
-        let v = _mm_loadu_si128(arr);
+    while let Some(win) = row.get_mut(i..).and_then(|r| r.first_chunk_mut::<16>()) {
+        let v = _mm_loadu_si128(win);
         let shuffled = _mm_shuffle_epi8(v, mask);
         // Store to temp and copy 12 bytes to avoid overlapping 16-byte store-forwarding stalls
         let mut tmp = [0u8; 16];
         _mm_storeu_si128(&mut tmp, shuffled);
-        row[i..i + 12].copy_from_slice(&tmp[..12]);
+        win[..12].copy_from_slice(&tmp[..12]);
         i += 12;
     }
-    for px in row[i..].as_chunks_mut::<3>().0 {
-        px.swap(0, 2);
+    let rem_len = (row.len() - i) & 15;
+    if let Some(rem) = row.get_mut(i..i + rem_len) {
+        let rem_px = rem.as_chunks_mut::<3>().0;
+        #[expect(
+            clippy::needless_range_loop,
+            reason = "index counter exposes <=5 bound to ScalarEvolution"
+        )]
+        for j in 0..rem_px.len() {
+            rem_px[j].swap(0, 2);
+        }
     }
 }
 
@@ -325,25 +386,25 @@ pub(super) fn swap_bgr_row_v3(_token: X64V3Token, row: &mut [u8]) {
 #[rite]
 pub(super) fn copy_swap_bgr_row_v3(_token: X64V3Token, src: &[u8], dst: &mut [u8]) {
     let mask = _mm_loadu_si128(&BGR_SWAP_SHUF_SSE);
-    let (slen, dlen) = (src.len(), dst.len());
+    let n = src.len().min(dst.len());
+    let (src, dst) = (&src[..n], &mut dst[..n]);
     let mut i = 0;
-    while i + 16 <= slen && i + 16 <= dlen {
-        let s: &[u8; 16] = src[i..i + 16].try_into().unwrap();
+    while let (Some(s), Some(d)) = (
+        src.get(i..).and_then(|r| r.first_chunk::<16>()),
+        dst.get_mut(i..).and_then(|r| r.first_chunk_mut::<16>()),
+    ) {
         let v = _mm_loadu_si128(s);
         let shuffled = _mm_shuffle_epi8(v, mask);
-        let d: &mut [u8; 16] = (&mut dst[i..i + 16]).try_into().unwrap();
         _mm_storeu_si128(d, shuffled);
         i += 12;
     }
-    for (s, d) in src[i..]
-        .as_chunks::<3>()
-        .0
-        .iter()
-        .zip(dst[i..].as_chunks_mut::<3>().0.iter_mut())
-    {
-        d[0] = s[2];
-        d[1] = s[1];
-        d[2] = s[0];
+    let rem_len = (n - i) & 15;
+    if let (Some(sr), Some(dr)) = (src.get(i..i + rem_len), dst.get_mut(i..i + rem_len)) {
+        let s_px = sr.as_chunks::<3>().0;
+        let d_px = dr.as_chunks_mut::<3>().0;
+        for j in 0..s_px.len().min(d_px.len()) {
+            d_px[j] = [s_px[j][2], s_px[j][1], s_px[j][0]];
+        }
     }
 }
 
@@ -352,28 +413,23 @@ pub(super) fn copy_swap_bgr_row_v3(_token: X64V3Token, src: &[u8], dst: &mut [u8
 pub(super) fn rgba_to_rgb_row_v3(_token: X64V3Token, src: &[u8], dst: &mut [u8]) {
     let shuf = _mm256_loadu_si256(&RGBA_TO_RGB_SHUF_AVX);
     let pack = _mm256_loadu_si256(&PACK_3X4_PERM_AVX);
-    let (slen, dlen) = (src.len(), dst.len());
-    let (mut is, mut id) = (0, 0);
-    while is + 32 <= slen && id + 24 <= dlen {
-        let s: &[u8; 32] = src[is..is + 32].try_into().unwrap();
+    let (s_chunks, _) = src.as_chunks::<32>();
+    let (d_chunks, _) = dst.as_chunks_mut::<24>();
+    let blocks = s_chunks.len().min(d_chunks.len());
+    for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
         let v = _mm256_loadu_si256(s);
         let stripped = _mm256_shuffle_epi8(v, shuf);
         let packed = _mm256_permutevar8x32_epi32(stripped, pack);
         let mut tmp = [0u8; 32];
         _mm256_storeu_si256(&mut tmp, packed);
-        dst[id..id + 24].copy_from_slice(&tmp[..24]);
-        is += 32;
-        id += 24;
+        d.copy_from_slice(&tmp[..24]);
     }
-    for (s, d) in src[is..]
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .zip(dst[id..].as_chunks_mut::<3>().0.iter_mut())
-    {
-        d[0] = s[0];
-        d[1] = s[1];
-        d[2] = s[2];
+    if let (Some(s_rem), Some(d_rem)) = (src.get(blocks * 32..), dst.get_mut(blocks * 24..)) {
+        let s_px = s_rem.as_chunks::<4>().0;
+        let d_px = d_rem.as_chunks_mut::<3>().0;
+        for (s, d) in s_px.iter().zip(d_px.iter_mut()).take(7) {
+            *d = [s[0], s[1], s[2]];
+        }
     }
 }
 
@@ -382,28 +438,23 @@ pub(super) fn rgba_to_rgb_row_v3(_token: X64V3Token, src: &[u8], dst: &mut [u8])
 pub(super) fn bgra_to_rgb_row_v3(_token: X64V3Token, src: &[u8], dst: &mut [u8]) {
     let shuf = _mm256_loadu_si256(&BGRA_TO_RGB_SHUF_AVX);
     let pack = _mm256_loadu_si256(&PACK_3X4_PERM_AVX);
-    let (slen, dlen) = (src.len(), dst.len());
-    let (mut is, mut id) = (0, 0);
-    while is + 32 <= slen && id + 24 <= dlen {
-        let s: &[u8; 32] = src[is..is + 32].try_into().unwrap();
+    let (s_chunks, _) = src.as_chunks::<32>();
+    let (d_chunks, _) = dst.as_chunks_mut::<24>();
+    let blocks = s_chunks.len().min(d_chunks.len());
+    for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
         let v = _mm256_loadu_si256(s);
         let stripped = _mm256_shuffle_epi8(v, shuf);
         let packed = _mm256_permutevar8x32_epi32(stripped, pack);
         let mut tmp = [0u8; 32];
         _mm256_storeu_si256(&mut tmp, packed);
-        dst[id..id + 24].copy_from_slice(&tmp[..24]);
-        is += 32;
-        id += 24;
+        d.copy_from_slice(&tmp[..24]);
     }
-    for (s, d) in src[is..]
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .zip(dst[id..].as_chunks_mut::<3>().0.iter_mut())
-    {
-        d[0] = s[2];
-        d[1] = s[1];
-        d[2] = s[0];
+    if let (Some(s_rem), Some(d_rem)) = (src.get(blocks * 32..), dst.get_mut(blocks * 24..)) {
+        let s_px = s_rem.as_chunks::<4>().0;
+        let d_px = d_rem.as_chunks_mut::<3>().0;
+        for (s, d) in s_px.iter().zip(d_px.iter_mut()).take(7) {
+            *d = [s[2], s[1], s[0]];
+        }
     }
 }
 
@@ -414,22 +465,19 @@ pub(super) fn bgra_to_rgb_row_v3(_token: X64V3Token, src: &[u8], dst: &mut [u8])
 #[rite]
 pub(super) fn rotate_left_row_v3(_token: X64V3Token, row: &mut [u8]) {
     let mask = _mm256_loadu_si256(&ROTATE_LEFT_SHUF_AVX);
-    let n = row.len();
-    let mut i = 0;
-    while i + 32 <= n {
-        let arr: &[u8; 32] = row[i..i + 32].try_into().unwrap();
-        let v = _mm256_loadu_si256(arr);
+    let (chunks, rem) = row.as_chunks_mut::<32>();
+    for chunk in chunks {
+        let v = _mm256_loadu_si256(chunk);
         let shuffled = _mm256_shuffle_epi8(v, mask);
-        let out: &mut [u8; 32] = (&mut row[i..i + 32]).try_into().unwrap();
-        _mm256_storeu_si256(out, shuffled);
-        i += 32;
+        _mm256_storeu_si256(chunk, shuffled);
     }
-    for px in row[i..].as_chunks_mut::<4>().0 {
-        let a = px[0];
-        px[0] = px[1];
-        px[1] = px[2];
-        px[2] = px[3];
-        px[3] = a;
+    let rem_px = rem.as_chunks_mut::<4>().0;
+    #[expect(
+        clippy::needless_range_loop,
+        reason = "index counter exposes <8 bound to ScalarEvolution for branchless masked tail"
+    )]
+    for j in 0..rem_px.len() {
+        rem_px[j] = u32::from_le_bytes(rem_px[j]).rotate_right(8).to_le_bytes();
     }
 }
 
@@ -437,47 +485,36 @@ pub(super) fn rotate_left_row_v3(_token: X64V3Token, row: &mut [u8]) {
 pub(super) fn copy_rotate_left_row_v3(_token: X64V3Token, src: &[u8], dst: &mut [u8]) {
     let mask = _mm256_loadu_si256(&ROTATE_LEFT_SHUF_AVX);
     let n = src.len().min(dst.len());
-    let mut i = 0;
-    while i + 32 <= n {
-        let s: &[u8; 32] = src[i..i + 32].try_into().unwrap();
+    let (s_chunks, s_rem) = src[..n].as_chunks::<32>();
+    let (d_chunks, d_rem) = dst[..n].as_chunks_mut::<32>();
+    for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
         let v = _mm256_loadu_si256(s);
         let shuffled = _mm256_shuffle_epi8(v, mask);
-        let d: &mut [u8; 32] = (&mut dst[i..i + 32]).try_into().unwrap();
         _mm256_storeu_si256(d, shuffled);
-        i += 32;
     }
-    for (s, d) in src[i..]
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .zip(dst[i..].as_chunks_mut::<4>().0.iter_mut())
-    {
-        d[0] = s[1];
-        d[1] = s[2];
-        d[2] = s[3];
-        d[3] = s[0];
+    let s_px = s_rem.as_chunks::<4>().0;
+    let d_px = d_rem.as_chunks_mut::<4>().0;
+    for (s, d) in s_px.iter().zip(d_px.iter_mut()) {
+        *d = u32::from_le_bytes(*s).rotate_right(8).to_le_bytes();
     }
 }
 
 #[rite]
 pub(super) fn rotate_right_row_v3(_token: X64V3Token, row: &mut [u8]) {
     let mask = _mm256_loadu_si256(&ROTATE_RIGHT_SHUF_AVX);
-    let n = row.len();
-    let mut i = 0;
-    while i + 32 <= n {
-        let arr: &[u8; 32] = row[i..i + 32].try_into().unwrap();
-        let v = _mm256_loadu_si256(arr);
+    let (chunks, rem) = row.as_chunks_mut::<32>();
+    for chunk in chunks {
+        let v = _mm256_loadu_si256(chunk);
         let shuffled = _mm256_shuffle_epi8(v, mask);
-        let out: &mut [u8; 32] = (&mut row[i..i + 32]).try_into().unwrap();
-        _mm256_storeu_si256(out, shuffled);
-        i += 32;
+        _mm256_storeu_si256(chunk, shuffled);
     }
-    for px in row[i..].as_chunks_mut::<4>().0 {
-        let d = px[3];
-        px[3] = px[2];
-        px[2] = px[1];
-        px[1] = px[0];
-        px[0] = d;
+    let rem_px = rem.as_chunks_mut::<4>().0;
+    #[expect(
+        clippy::needless_range_loop,
+        reason = "index counter exposes <8 bound to ScalarEvolution for branchless masked tail"
+    )]
+    for j in 0..rem_px.len() {
+        rem_px[j] = u32::from_le_bytes(rem_px[j]).rotate_left(8).to_le_bytes();
     }
 }
 
@@ -485,44 +522,36 @@ pub(super) fn rotate_right_row_v3(_token: X64V3Token, row: &mut [u8]) {
 pub(super) fn copy_rotate_right_row_v3(_token: X64V3Token, src: &[u8], dst: &mut [u8]) {
     let mask = _mm256_loadu_si256(&ROTATE_RIGHT_SHUF_AVX);
     let n = src.len().min(dst.len());
-    let mut i = 0;
-    while i + 32 <= n {
-        let s: &[u8; 32] = src[i..i + 32].try_into().unwrap();
+    let (s_chunks, s_rem) = src[..n].as_chunks::<32>();
+    let (d_chunks, d_rem) = dst[..n].as_chunks_mut::<32>();
+    for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
         let v = _mm256_loadu_si256(s);
         let shuffled = _mm256_shuffle_epi8(v, mask);
-        let d: &mut [u8; 32] = (&mut dst[i..i + 32]).try_into().unwrap();
         _mm256_storeu_si256(d, shuffled);
-        i += 32;
     }
-    for (s, d) in src[i..]
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .zip(dst[i..].as_chunks_mut::<4>().0.iter_mut())
-    {
-        d[0] = s[3];
-        d[1] = s[0];
-        d[2] = s[1];
-        d[3] = s[2];
+    let s_px = s_rem.as_chunks::<4>().0;
+    let d_px = d_rem.as_chunks_mut::<4>().0;
+    for (s, d) in s_px.iter().zip(d_px.iter_mut()) {
+        *d = u32::from_le_bytes(*s).rotate_left(8).to_le_bytes();
     }
 }
 
 #[rite]
 pub(super) fn reverse_4bpp_row_v3(_token: X64V3Token, row: &mut [u8]) {
     let mask = _mm256_loadu_si256(&REVERSE_4BPP_SHUF_AVX);
-    let n = row.len();
-    let mut i = 0;
-    while i + 32 <= n {
-        let arr: &[u8; 32] = row[i..i + 32].try_into().unwrap();
-        let v = _mm256_loadu_si256(arr);
+    let (chunks, rem) = row.as_chunks_mut::<32>();
+    for chunk in chunks {
+        let v = _mm256_loadu_si256(chunk);
         let shuffled = _mm256_shuffle_epi8(v, mask);
-        let out: &mut [u8; 32] = (&mut row[i..i + 32]).try_into().unwrap();
-        _mm256_storeu_si256(out, shuffled);
-        i += 32;
+        _mm256_storeu_si256(chunk, shuffled);
     }
-    for px in row[i..].as_chunks_mut::<4>().0 {
-        let v = u32::from_ne_bytes([px[0], px[1], px[2], px[3]]);
-        px.copy_from_slice(&v.swap_bytes().to_ne_bytes());
+    let rem_px = rem.as_chunks_mut::<4>().0;
+    #[expect(
+        clippy::needless_range_loop,
+        reason = "index counter exposes <8 bound to ScalarEvolution for branchless masked tail"
+    )]
+    for j in 0..rem_px.len() {
+        rem_px[j] = u32::from_ne_bytes(rem_px[j]).swap_bytes().to_ne_bytes();
     }
 }
 
@@ -530,105 +559,74 @@ pub(super) fn reverse_4bpp_row_v3(_token: X64V3Token, row: &mut [u8]) {
 pub(super) fn copy_reverse_4bpp_row_v3(_token: X64V3Token, src: &[u8], dst: &mut [u8]) {
     let mask = _mm256_loadu_si256(&REVERSE_4BPP_SHUF_AVX);
     let n = src.len().min(dst.len());
-    let mut i = 0;
-    while i + 32 <= n {
-        let s: &[u8; 32] = src[i..i + 32].try_into().unwrap();
+    let (s_chunks, s_rem) = src[..n].as_chunks::<32>();
+    let (d_chunks, d_rem) = dst[..n].as_chunks_mut::<32>();
+    for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
         let v = _mm256_loadu_si256(s);
         let shuffled = _mm256_shuffle_epi8(v, mask);
-        let d: &mut [u8; 32] = (&mut dst[i..i + 32]).try_into().unwrap();
         _mm256_storeu_si256(d, shuffled);
-        i += 32;
     }
-    for (s, d) in src[i..]
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .zip(dst[i..].as_chunks_mut::<4>().0.iter_mut())
-    {
-        d[0] = s[3];
-        d[1] = s[2];
-        d[2] = s[1];
-        d[3] = s[0];
+    let s_px = s_rem.as_chunks::<4>().0;
+    let d_px = d_rem.as_chunks_mut::<4>().0;
+    for (s, d) in s_px.iter().zip(d_px.iter_mut()) {
+        *d = u32::from_ne_bytes(*s).swap_bytes().to_ne_bytes();
     }
 }
 
 #[rite]
 pub(super) fn fill_alpha_first_row_v3(_token: X64V3Token, row: &mut [u8]) {
     let alpha = _mm256_loadu_si256(&ALPHA_FIRST_MASK_AVX);
-    let n = row.len();
-    let mut i = 0;
-    while i + 32 <= n {
-        let arr: &[u8; 32] = row[i..i + 32].try_into().unwrap();
-        let v = _mm256_loadu_si256(arr);
+    let (chunks, rem) = row.as_chunks_mut::<32>();
+    for chunk in chunks {
+        let v = _mm256_loadu_si256(chunk);
         let result = _mm256_or_si256(v, alpha);
-        let out: &mut [u8; 32] = (&mut row[i..i + 32]).try_into().unwrap();
-        _mm256_storeu_si256(out, result);
-        i += 32;
+        _mm256_storeu_si256(chunk, result);
     }
-    for px in row[i..].as_chunks_mut::<4>().0 {
-        px[0] = 0xFF;
-    }
-}
-
-#[rite]
-pub(super) fn rgb_to_argb_row_v3(_token: X64V3Token, src: &[u8], dst: &mut [u8]) {
-    let perm = _mm256_loadu_si256(&RGB_ALIGN_PERM_AVX);
-    let shuf = _mm256_loadu_si256(&RGB_TO_ARGB_SHUF_AVX);
-    let alpha = _mm256_loadu_si256(&ALPHA_FIRST_MASK_AVX);
-    let (slen, dlen) = (src.len(), dst.len());
-    let (mut is, mut id) = (0, 0);
-    while is + 32 <= slen && id + 32 <= dlen {
-        let s: &[u8; 32] = src[is..is + 32].try_into().unwrap();
-        let rgb = _mm256_loadu_si256(s);
-        let aligned = _mm256_permutevar8x32_epi32(rgb, perm);
-        let argb0 = _mm256_shuffle_epi8(aligned, shuf);
-        let argb = _mm256_or_si256(argb0, alpha);
-        let d: &mut [u8; 32] = (&mut dst[id..id + 32]).try_into().unwrap();
-        _mm256_storeu_si256(d, argb);
-        is += 24;
-        id += 32;
-    }
-    for (s, d) in src[is..]
-        .as_chunks::<3>()
-        .0
-        .iter()
-        .zip(dst[id..].as_chunks_mut::<4>().0.iter_mut())
-    {
-        d[0] = 0xFF;
-        d[1] = s[0];
-        d[2] = s[1];
-        d[3] = s[2];
+    let rem_px = rem.as_chunks_mut::<4>().0;
+    #[expect(
+        clippy::needless_range_loop,
+        reason = "index counter exposes <8 bound to ScalarEvolution for branchless masked tail"
+    )]
+    for j in 0..rem_px.len() {
+        rem_px[j][0] = 0xFF;
     }
 }
 
 #[rite]
-pub(super) fn rgb_to_abgr_row_v3(_token: X64V3Token, src: &[u8], dst: &mut [u8]) {
-    let perm = _mm256_loadu_si256(&RGB_ALIGN_PERM_AVX);
-    let shuf = _mm256_loadu_si256(&RGB_TO_ABGR_SHUF_AVX);
-    let alpha = _mm256_loadu_si256(&ALPHA_FIRST_MASK_AVX);
-    let (slen, dlen) = (src.len(), dst.len());
-    let (mut is, mut id) = (0, 0);
-    while is + 32 <= slen && id + 32 <= dlen {
-        let s: &[u8; 32] = src[is..is + 32].try_into().unwrap();
-        let rgb = _mm256_loadu_si256(s);
-        let aligned = _mm256_permutevar8x32_epi32(rgb, perm);
-        let abgr0 = _mm256_shuffle_epi8(aligned, shuf);
-        let abgr = _mm256_or_si256(abgr0, alpha);
-        let d: &mut [u8; 32] = (&mut dst[id..id + 32]).try_into().unwrap();
-        _mm256_storeu_si256(d, abgr);
-        is += 24;
-        id += 32;
+pub(super) fn rgb_to_argb_row_v3(token: X64V3Token, src: &[u8], dst: &mut [u8]) {
+    let blocks = expand_rgb_3to4_blocks_v3(
+        token,
+        src,
+        dst,
+        &RGB_TO_ARGB_SHUF_AVX,
+        &ALPHA_FIRST_MASK_AVX,
+    );
+    if let (Some(sr), Some(dr)) = (src.get(blocks * 24..), dst.get_mut(blocks * 32..)) {
+        let s_px = sr.as_chunks::<3>().0;
+        let d_px = dr.as_chunks_mut::<4>().0;
+        for (s, d) in s_px.iter().zip(d_px.iter_mut()).take(7) {
+            *d = (0xFFu32 | ((s[0] as u32) << 8) | ((s[1] as u32) << 16) | ((s[2] as u32) << 24))
+                .to_le_bytes();
+        }
     }
-    for (s, d) in src[is..]
-        .as_chunks::<3>()
-        .0
-        .iter()
-        .zip(dst[id..].as_chunks_mut::<4>().0.iter_mut())
-    {
-        d[0] = 0xFF;
-        d[1] = s[2];
-        d[2] = s[1];
-        d[3] = s[0];
+}
+
+#[rite]
+pub(super) fn rgb_to_abgr_row_v3(token: X64V3Token, src: &[u8], dst: &mut [u8]) {
+    let blocks = expand_rgb_3to4_blocks_v3(
+        token,
+        src,
+        dst,
+        &RGB_TO_ABGR_SHUF_AVX,
+        &ALPHA_FIRST_MASK_AVX,
+    );
+    if let (Some(sr), Some(dr)) = (src.get(blocks * 24..), dst.get_mut(blocks * 32..)) {
+        let s_px = sr.as_chunks::<3>().0;
+        let d_px = dr.as_chunks_mut::<4>().0;
+        for (s, d) in s_px.iter().zip(d_px.iter_mut()).take(7) {
+            *d = (0xFFu32 | ((s[2] as u32) << 8) | ((s[1] as u32) << 16) | ((s[0] as u32) << 24))
+                .to_le_bytes();
+        }
     }
 }
 
@@ -636,28 +634,23 @@ pub(super) fn rgb_to_abgr_row_v3(_token: X64V3Token, src: &[u8], dst: &mut [u8])
 pub(super) fn argb_to_rgb_row_v3(_token: X64V3Token, src: &[u8], dst: &mut [u8]) {
     let shuf = _mm256_loadu_si256(&ARGB_TO_RGB_SHUF_AVX);
     let pack = _mm256_loadu_si256(&PACK_3X4_PERM_AVX);
-    let (slen, dlen) = (src.len(), dst.len());
-    let (mut is, mut id) = (0, 0);
-    while is + 32 <= slen && id + 24 <= dlen {
-        let s: &[u8; 32] = src[is..is + 32].try_into().unwrap();
+    let (s_chunks, _) = src.as_chunks::<32>();
+    let (d_chunks, _) = dst.as_chunks_mut::<24>();
+    let blocks = s_chunks.len().min(d_chunks.len());
+    for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
         let v = _mm256_loadu_si256(s);
         let stripped = _mm256_shuffle_epi8(v, shuf);
         let packed = _mm256_permutevar8x32_epi32(stripped, pack);
         let mut tmp = [0u8; 32];
         _mm256_storeu_si256(&mut tmp, packed);
-        dst[id..id + 24].copy_from_slice(&tmp[..24]);
-        is += 32;
-        id += 24;
+        d.copy_from_slice(&tmp[..24]);
     }
-    for (s, d) in src[is..]
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .zip(dst[id..].as_chunks_mut::<3>().0.iter_mut())
-    {
-        d[0] = s[1];
-        d[1] = s[2];
-        d[2] = s[3];
+    if let (Some(s_rem), Some(d_rem)) = (src.get(blocks * 32..), dst.get_mut(blocks * 24..)) {
+        let s_px = s_rem.as_chunks::<4>().0;
+        let d_px = d_rem.as_chunks_mut::<3>().0;
+        for (s, d) in s_px.iter().zip(d_px.iter_mut()).take(7) {
+            *d = [s[1], s[2], s[3]];
+        }
     }
 }
 
@@ -665,28 +658,23 @@ pub(super) fn argb_to_rgb_row_v3(_token: X64V3Token, src: &[u8], dst: &mut [u8])
 pub(super) fn argb_to_bgr_row_v3(_token: X64V3Token, src: &[u8], dst: &mut [u8]) {
     let shuf = _mm256_loadu_si256(&ARGB_TO_BGR_SHUF_AVX);
     let pack = _mm256_loadu_si256(&PACK_3X4_PERM_AVX);
-    let (slen, dlen) = (src.len(), dst.len());
-    let (mut is, mut id) = (0, 0);
-    while is + 32 <= slen && id + 24 <= dlen {
-        let s: &[u8; 32] = src[is..is + 32].try_into().unwrap();
+    let (s_chunks, _) = src.as_chunks::<32>();
+    let (d_chunks, _) = dst.as_chunks_mut::<24>();
+    let blocks = s_chunks.len().min(d_chunks.len());
+    for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
         let v = _mm256_loadu_si256(s);
         let stripped = _mm256_shuffle_epi8(v, shuf);
         let packed = _mm256_permutevar8x32_epi32(stripped, pack);
         let mut tmp = [0u8; 32];
         _mm256_storeu_si256(&mut tmp, packed);
-        dst[id..id + 24].copy_from_slice(&tmp[..24]);
-        is += 32;
-        id += 24;
+        d.copy_from_slice(&tmp[..24]);
     }
-    for (s, d) in src[is..]
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .zip(dst[id..].as_chunks_mut::<3>().0.iter_mut())
-    {
-        d[0] = s[3];
-        d[1] = s[2];
-        d[2] = s[1];
+    if let (Some(s_rem), Some(d_rem)) = (src.get(blocks * 32..), dst.get_mut(blocks * 24..)) {
+        let s_px = s_rem.as_chunks::<4>().0;
+        let d_px = d_rem.as_chunks_mut::<3>().0;
+        for (s, d) in s_px.iter().zip(d_px.iter_mut()).take(7) {
+            *d = [s[3], s[2], s[1]];
+        }
     }
 }
 
@@ -694,26 +682,25 @@ pub(super) fn argb_to_bgr_row_v3(_token: X64V3Token, src: &[u8], dst: &mut [u8])
 pub(super) fn gray_to_4bpp_alpha_first_row_v3(_token: X64V3Token, src: &[u8], dst: &mut [u8]) {
     let expand = _mm256_loadu_si256(&GRAY_EXPAND_ALPHA_FIRST_MASK_AVX);
     let alpha = _mm256_loadu_si256(&ALPHA_FIRST_MASK_AVX);
-    let (slen, dlen) = (src.len(), dst.len());
-    let (mut is, mut id) = (0, 0);
-    while is + 8 <= slen && id + 32 <= dlen {
-        let gray8 = u64::from_ne_bytes(src[is..is + 8].try_into().unwrap());
+    let (s_chunks, _) = src.as_chunks::<8>();
+    let (d_chunks, _) = dst.as_chunks_mut::<32>();
+    let blocks = s_chunks.len().min(d_chunks.len());
+    for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
+        let gray8 = u64::from_ne_bytes(*s);
         let grays = _mm256_set1_epi64x(gray8 as i64);
         let expanded = _mm256_shuffle_epi8(grays, expand);
         let argb = _mm256_or_si256(expanded, alpha);
-        let d: &mut [u8; 32] = (&mut dst[id..id + 32]).try_into().unwrap();
         _mm256_storeu_si256(d, argb);
-        is += 8;
-        id += 32;
     }
-    for (&v, d) in src[is..]
-        .iter()
-        .zip(dst[id..].as_chunks_mut::<4>().0.iter_mut())
-    {
-        d[0] = 0xFF;
-        d[1] = v;
-        d[2] = v;
-        d[3] = v;
+    if let (Some(s_rem), Some(d_rem)) = (src.get(blocks * 8..), dst.get_mut(blocks * 32..)) {
+        for (&v, d) in s_rem
+            .iter()
+            .zip(d_rem.as_chunks_mut::<4>().0.iter_mut())
+            .take(7)
+        {
+            let g = v as u32;
+            *d = (0xFFu32 | (g << 8) | (g << 16) | (g << 24)).to_le_bytes();
+        }
     }
 }
 
@@ -724,28 +711,27 @@ pub(super) fn gray_alpha_to_4bpp_alpha_first_row_v3(
     dst: &mut [u8],
 ) {
     let expand = _mm256_loadu_si256(&GA_EXPAND_ALPHA_FIRST_MASK_AVX);
-    let (slen, dlen) = (src.len(), dst.len());
-    let (mut is, mut id) = (0, 0);
-    while is + 16 <= slen && id + 32 <= dlen {
-        let lo = u64::from_ne_bytes(src[is..is + 8].try_into().unwrap());
-        let hi = u64::from_ne_bytes(src[is + 8..is + 16].try_into().unwrap());
+    let (s_chunks, _) = src.as_chunks::<16>();
+    let (d_chunks, _) = dst.as_chunks_mut::<32>();
+    let blocks = s_chunks.len().min(d_chunks.len());
+    for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
+        let lo = u64::from_ne_bytes([s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]]);
+        let hi = u64::from_ne_bytes([s[8], s[9], s[10], s[11], s[12], s[13], s[14], s[15]]);
         let gas = _mm256_set_epi64x(hi as i64, lo as i64, hi as i64, lo as i64);
         let argb = _mm256_shuffle_epi8(gas, expand);
-        let d: &mut [u8; 32] = (&mut dst[id..id + 32]).try_into().unwrap();
         _mm256_storeu_si256(d, argb);
-        is += 16;
-        id += 32;
     }
-    for (ga, d) in src[is..]
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .zip(dst[id..].as_chunks_mut::<4>().0.iter_mut())
-    {
-        d[0] = ga[1];
-        d[1] = ga[0];
-        d[2] = ga[0];
-        d[3] = ga[0];
+    if let (Some(s_rem), Some(d_rem)) = (src.get(blocks * 16..), dst.get_mut(blocks * 32..)) {
+        for (ga, d) in s_rem
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .zip(d_rem.as_chunks_mut::<4>().0.iter_mut())
+            .take(7)
+        {
+            let g = ga[0] as u32;
+            *d = ((ga[1] as u32) | (g << 8) | (g << 16) | (g << 24)).to_le_bytes();
+        }
     }
 }
 
@@ -856,9 +842,7 @@ pub(super) fn gray_alpha_to_4bpp_alpha_first_impl_v3(t: X64V3Token, s: &[u8], d:
 
 #[arcane]
 pub(super) fn swap_br_strided_v3(t: X64V3Token, buf: &mut [u8], w: usize, h: usize, stride: usize) {
-    for y in 0..h {
-        swap_br_row_v3(t, &mut buf[y * stride..][..w * 4]);
-    }
+    strided_inplace!(swap_br_row_v3, t, buf, w, h, stride, 4);
 }
 #[arcane]
 pub(super) fn copy_swap_br_strided_v3(
@@ -870,9 +854,7 @@ pub(super) fn copy_swap_br_strided_v3(
     ss: usize,
     ds: usize,
 ) {
-    for y in 0..h {
-        copy_swap_br_row_v3(t, &src[y * ss..][..w * 4], &mut dst[y * ds..][..w * 4]);
-    }
+    strided_copy!(copy_swap_br_row_v3, t, src, dst, w, h, ss, ds, 4, 4);
 }
 #[arcane]
 pub(super) fn fill_alpha_strided_v3(
@@ -882,9 +864,7 @@ pub(super) fn fill_alpha_strided_v3(
     h: usize,
     stride: usize,
 ) {
-    for y in 0..h {
-        fill_alpha_row_v3(t, &mut buf[y * stride..][..w * 4]);
-    }
+    strided_inplace!(fill_alpha_row_v3, t, buf, w, h, stride, 4);
 }
 #[arcane]
 pub(super) fn rgb_to_bgra_strided_v3(
@@ -896,9 +876,7 @@ pub(super) fn rgb_to_bgra_strided_v3(
     ss: usize,
     ds: usize,
 ) {
-    for y in 0..h {
-        rgb_to_bgra_row_v3(t, &src[y * ss..][..w * 3], &mut dst[y * ds..][..w * 4]);
-    }
+    strided_copy!(rgb_to_bgra_row_v3, t, src, dst, w, h, ss, ds, 3, 4);
 }
 #[arcane]
 pub(super) fn rgb_to_rgba_strided_v3(
@@ -910,9 +888,7 @@ pub(super) fn rgb_to_rgba_strided_v3(
     ss: usize,
     ds: usize,
 ) {
-    for y in 0..h {
-        rgb_to_rgba_row_v3(t, &src[y * ss..][..w * 3], &mut dst[y * ds..][..w * 4]);
-    }
+    strided_copy!(rgb_to_rgba_row_v3, t, src, dst, w, h, ss, ds, 3, 4);
 }
 #[arcane]
 pub(super) fn gray_to_4bpp_strided_v3(
@@ -924,9 +900,7 @@ pub(super) fn gray_to_4bpp_strided_v3(
     ss: usize,
     ds: usize,
 ) {
-    for y in 0..h {
-        gray_to_4bpp_row_v3(t, &src[y * ss..][..w], &mut dst[y * ds..][..w * 4]);
-    }
+    strided_copy!(gray_to_4bpp_row_v3, t, src, dst, w, h, ss, ds, 1, 4);
 }
 #[arcane]
 pub(super) fn gray_alpha_to_4bpp_strided_v3(
@@ -938,9 +912,7 @@ pub(super) fn gray_alpha_to_4bpp_strided_v3(
     ss: usize,
     ds: usize,
 ) {
-    for y in 0..h {
-        gray_alpha_to_4bpp_row_v3(t, &src[y * ss..][..w * 2], &mut dst[y * ds..][..w * 4]);
-    }
+    strided_copy!(gray_alpha_to_4bpp_row_v3, t, src, dst, w, h, ss, ds, 2, 4);
 }
 #[arcane]
 pub(super) fn swap_bgr_strided_v3(
@@ -950,9 +922,7 @@ pub(super) fn swap_bgr_strided_v3(
     h: usize,
     stride: usize,
 ) {
-    for y in 0..h {
-        swap_bgr_row_v3(t, &mut buf[y * stride..][..w * 3]);
-    }
+    strided_inplace!(swap_bgr_row_v3, t, buf, w, h, stride, 3);
 }
 #[arcane]
 pub(super) fn copy_swap_bgr_strided_v3(
@@ -964,9 +934,7 @@ pub(super) fn copy_swap_bgr_strided_v3(
     ss: usize,
     ds: usize,
 ) {
-    for y in 0..h {
-        copy_swap_bgr_row_v3(t, &src[y * ss..][..w * 3], &mut dst[y * ds..][..w * 3]);
-    }
+    strided_copy!(copy_swap_bgr_row_v3, t, src, dst, w, h, ss, ds, 3, 3);
 }
 #[arcane]
 pub(super) fn rgba_to_rgb_strided_v3(
@@ -978,9 +946,7 @@ pub(super) fn rgba_to_rgb_strided_v3(
     ss: usize,
     ds: usize,
 ) {
-    for y in 0..h {
-        rgba_to_rgb_row_v3(t, &src[y * ss..][..w * 4], &mut dst[y * ds..][..w * 3]);
-    }
+    strided_copy!(rgba_to_rgb_row_v3, t, src, dst, w, h, ss, ds, 4, 3);
 }
 #[arcane]
 pub(super) fn bgra_to_rgb_strided_v3(
@@ -992,9 +958,7 @@ pub(super) fn bgra_to_rgb_strided_v3(
     ss: usize,
     ds: usize,
 ) {
-    for y in 0..h {
-        bgra_to_rgb_row_v3(t, &src[y * ss..][..w * 4], &mut dst[y * ds..][..w * 3]);
-    }
+    strided_copy!(bgra_to_rgb_row_v3, t, src, dst, w, h, ss, ds, 4, 3);
 }
 
 // ===========================================================================
@@ -1009,9 +973,7 @@ pub(super) fn rotate_left_strided_v3(
     h: usize,
     stride: usize,
 ) {
-    for y in 0..h {
-        rotate_left_row_v3(t, &mut buf[y * stride..][..w * 4]);
-    }
+    strided_inplace!(rotate_left_row_v3, t, buf, w, h, stride, 4);
 }
 #[arcane]
 pub(super) fn copy_rotate_left_strided_v3(
@@ -1023,9 +985,7 @@ pub(super) fn copy_rotate_left_strided_v3(
     ss: usize,
     ds: usize,
 ) {
-    for y in 0..h {
-        copy_rotate_left_row_v3(t, &src[y * ss..][..w * 4], &mut dst[y * ds..][..w * 4]);
-    }
+    strided_copy!(copy_rotate_left_row_v3, t, src, dst, w, h, ss, ds, 4, 4);
 }
 #[arcane]
 pub(super) fn rotate_right_strided_v3(
@@ -1035,9 +995,7 @@ pub(super) fn rotate_right_strided_v3(
     h: usize,
     stride: usize,
 ) {
-    for y in 0..h {
-        rotate_right_row_v3(t, &mut buf[y * stride..][..w * 4]);
-    }
+    strided_inplace!(rotate_right_row_v3, t, buf, w, h, stride, 4);
 }
 #[arcane]
 pub(super) fn copy_rotate_right_strided_v3(
@@ -1049,9 +1007,7 @@ pub(super) fn copy_rotate_right_strided_v3(
     ss: usize,
     ds: usize,
 ) {
-    for y in 0..h {
-        copy_rotate_right_row_v3(t, &src[y * ss..][..w * 4], &mut dst[y * ds..][..w * 4]);
-    }
+    strided_copy!(copy_rotate_right_row_v3, t, src, dst, w, h, ss, ds, 4, 4);
 }
 #[arcane]
 pub(super) fn reverse_4bpp_strided_v3(
@@ -1061,9 +1017,7 @@ pub(super) fn reverse_4bpp_strided_v3(
     h: usize,
     stride: usize,
 ) {
-    for y in 0..h {
-        reverse_4bpp_row_v3(t, &mut buf[y * stride..][..w * 4]);
-    }
+    strided_inplace!(reverse_4bpp_row_v3, t, buf, w, h, stride, 4);
 }
 #[arcane]
 pub(super) fn copy_reverse_4bpp_strided_v3(
@@ -1075,9 +1029,7 @@ pub(super) fn copy_reverse_4bpp_strided_v3(
     ss: usize,
     ds: usize,
 ) {
-    for y in 0..h {
-        copy_reverse_4bpp_row_v3(t, &src[y * ss..][..w * 4], &mut dst[y * ds..][..w * 4]);
-    }
+    strided_copy!(copy_reverse_4bpp_row_v3, t, src, dst, w, h, ss, ds, 4, 4);
 }
 #[arcane]
 pub(super) fn fill_alpha_first_strided_v3(
@@ -1087,9 +1039,7 @@ pub(super) fn fill_alpha_first_strided_v3(
     h: usize,
     stride: usize,
 ) {
-    for y in 0..h {
-        fill_alpha_first_row_v3(t, &mut buf[y * stride..][..w * 4]);
-    }
+    strided_inplace!(fill_alpha_first_row_v3, t, buf, w, h, stride, 4);
 }
 #[arcane]
 pub(super) fn rgb_to_argb_strided_v3(
@@ -1101,9 +1051,7 @@ pub(super) fn rgb_to_argb_strided_v3(
     ss: usize,
     ds: usize,
 ) {
-    for y in 0..h {
-        rgb_to_argb_row_v3(t, &src[y * ss..][..w * 3], &mut dst[y * ds..][..w * 4]);
-    }
+    strided_copy!(rgb_to_argb_row_v3, t, src, dst, w, h, ss, ds, 3, 4);
 }
 #[arcane]
 pub(super) fn rgb_to_abgr_strided_v3(
@@ -1115,9 +1063,7 @@ pub(super) fn rgb_to_abgr_strided_v3(
     ss: usize,
     ds: usize,
 ) {
-    for y in 0..h {
-        rgb_to_abgr_row_v3(t, &src[y * ss..][..w * 3], &mut dst[y * ds..][..w * 4]);
-    }
+    strided_copy!(rgb_to_abgr_row_v3, t, src, dst, w, h, ss, ds, 3, 4);
 }
 #[arcane]
 pub(super) fn argb_to_rgb_strided_v3(
@@ -1129,9 +1075,7 @@ pub(super) fn argb_to_rgb_strided_v3(
     ss: usize,
     ds: usize,
 ) {
-    for y in 0..h {
-        argb_to_rgb_row_v3(t, &src[y * ss..][..w * 4], &mut dst[y * ds..][..w * 3]);
-    }
+    strided_copy!(argb_to_rgb_row_v3, t, src, dst, w, h, ss, ds, 4, 3);
 }
 #[arcane]
 pub(super) fn argb_to_bgr_strided_v3(
@@ -1143,9 +1087,7 @@ pub(super) fn argb_to_bgr_strided_v3(
     ss: usize,
     ds: usize,
 ) {
-    for y in 0..h {
-        argb_to_bgr_row_v3(t, &src[y * ss..][..w * 4], &mut dst[y * ds..][..w * 3]);
-    }
+    strided_copy!(argb_to_bgr_row_v3, t, src, dst, w, h, ss, ds, 4, 3);
 }
 #[arcane]
 pub(super) fn gray_to_4bpp_alpha_first_strided_v3(
@@ -1157,9 +1099,18 @@ pub(super) fn gray_to_4bpp_alpha_first_strided_v3(
     ss: usize,
     ds: usize,
 ) {
-    for y in 0..h {
-        gray_to_4bpp_alpha_first_row_v3(t, &src[y * ss..][..w], &mut dst[y * ds..][..w * 4]);
-    }
+    strided_copy!(
+        gray_to_4bpp_alpha_first_row_v3,
+        t,
+        src,
+        dst,
+        w,
+        h,
+        ss,
+        ds,
+        1,
+        4
+    );
 }
 #[arcane]
 pub(super) fn gray_alpha_to_4bpp_alpha_first_strided_v3(
@@ -1171,21 +1122,25 @@ pub(super) fn gray_alpha_to_4bpp_alpha_first_strided_v3(
     ss: usize,
     ds: usize,
 ) {
-    for y in 0..h {
-        gray_alpha_to_4bpp_alpha_first_row_v3(
-            t,
-            &src[y * ss..][..w * 2],
-            &mut dst[y * ds..][..w * 4],
-        );
-    }
+    strided_copy!(
+        gray_alpha_to_4bpp_alpha_first_row_v3,
+        t,
+        src,
+        dst,
+        w,
+        h,
+        ss,
+        ds,
+        2,
+        4
+    );
 }
 
 // ===========================================================================
 // Experimental: depth, luma, premul (feature = "experimental")
 // ===========================================================================
 
-#[cfg(feature = "experimental")]
-mod experimental {
+mod sample_ops {
     use archmage::prelude::*;
 
     // -----------------------------------------------------------------------
@@ -1195,19 +1150,17 @@ mod experimental {
     #[rite]
     pub(in crate::bytes) fn convert_u8_to_u16_row_v3(_t: X64V3Token, src: &[u8], dst: &mut [u8]) {
         let mul257 = _mm256_set1_epi16(257);
-        let n = src.len();
-        let mut i = 0;
-        while i + 16 <= n {
-            let s: &[u8; 16] = src[i..i + 16].try_into().unwrap();
+        let n = src.len().min(dst.len() / 2);
+        let (s_chunks, s_rem) = src[..n].as_chunks::<16>();
+        let (d_chunks, d_rem) = dst[..n * 2].as_chunks_mut::<32>();
+        for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
             let v = _mm_loadu_si128(s);
             let wide = _mm256_cvtepu8_epi16(v);
             let result = _mm256_mullo_epi16(wide, mul257);
-            let d: &mut [u8; 32] = (&mut dst[i * 2..i * 2 + 32]).try_into().unwrap();
             _mm256_storeu_si256(d, result);
-            i += 16;
         }
-        for j in i..n {
-            dst[j * 2..j * 2 + 2].copy_from_slice(&((src[j] as u16 * 257).to_ne_bytes()));
+        for (&s, d) in s_rem.iter().zip(d_rem.as_chunks_mut::<2>().0.iter_mut()) {
+            *d = (s as u16 * 257).to_ne_bytes();
         }
     }
 
@@ -1216,10 +1169,10 @@ mod experimental {
         let mul255 = _mm256_set1_epi32(255);
         // floor((v + 128) / 257), exact for every u16.
         let bias = _mm256_set1_epi32(129);
-        let n = src.len() / 2;
-        let mut i = 0;
-        while i + 8 <= n {
-            let s: &[u8; 16] = src[i * 2..i * 2 + 16].try_into().unwrap();
+        let n = (src.len() / 2).min(dst.len());
+        let (s_chunks, s_rem) = src[..n * 2].as_chunks::<16>();
+        let (d_chunks, d_rem) = dst[..n].as_chunks_mut::<8>();
+        for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
             let v = _mm_loadu_si128(s);
             let wide = _mm256_cvtepu16_epi32(v);
             let prod = _mm256_mullo_epi32(_mm256_add_epi32(wide, bias), mul255);
@@ -1231,97 +1184,98 @@ mod experimental {
             let combined = _mm_unpacklo_epi32(lo, hi);
             let mut tmp = [0u8; 16];
             _mm_storeu_si128(&mut tmp, combined);
-            dst[i..i + 8].copy_from_slice(&tmp[..8]);
-            i += 8;
+            d.copy_from_slice(&tmp[..8]);
         }
-        for j in i..n {
-            let v = u16::from_ne_bytes([src[j * 2], src[j * 2 + 1]]);
-            dst[j] = ((v as u32 + 128) / 257) as u8;
+        for (s, d) in s_rem.as_chunks::<2>().0.iter().zip(d_rem.iter_mut()) {
+            let v = u16::from_ne_bytes(*s);
+            *d = ((v as u32 + 128) / 257) as u8;
         }
     }
 
+    #[cfg(feature = "experimental")]
     #[rite]
     pub(in crate::bytes) fn convert_u8_to_f32_row_v3(_t: X64V3Token, src: &[u8], dst: &mut [u8]) {
         let scale = _mm256_set1_ps(1.0 / 255.0);
-        let n = src.len();
-        let mut i = 0;
-        while i + 8 <= n {
+        let n = src.len().min(dst.len() / 4);
+        let (s_chunks, s_rem) = src[..n].as_chunks::<8>();
+        let (d_chunks, d_rem) = dst[..n * 4].as_chunks_mut::<32>();
+        for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
             let mut tmp = [0u8; 16];
-            tmp[..8].copy_from_slice(&src[i..i + 8]);
+            tmp[..8].copy_from_slice(s);
             let v = _mm_loadu_si128(&tmp);
             let wide32 = _mm256_cvtepu8_epi32(v);
             let floats = _mm256_cvtepi32_ps(wide32);
             let result = _mm256_mul_ps(floats, scale);
-            let d: &mut [u8; 32] = (&mut dst[i * 4..i * 4 + 32]).try_into().unwrap();
             _mm256_storeu_si256(d, _mm256_castps_si256(result));
-            i += 8;
         }
-        for j in i..n {
-            dst[j * 4..j * 4 + 4].copy_from_slice(&(src[j] as f32 * (1.0 / 255.0)).to_ne_bytes());
+        for (&s, d) in s_rem.iter().zip(d_rem.as_chunks_mut::<4>().0.iter_mut()) {
+            *d = (s as f32 * (1.0 / 255.0)).to_ne_bytes();
         }
     }
 
+    #[cfg(feature = "experimental")]
     #[rite]
     pub(in crate::bytes) fn convert_f32_to_u8_row_v3(t: X64V3Token, src: &[u8], dst: &mut [u8]) {
         use magetypes::simd::generic::f32x8 as V;
         const CFG: u32 = magetypes::numerics::IntConvert::new().in_range().bits();
-        let (blocks, tail) = src.as_chunks::<32>();
+        let n = (src.len() / 4).min(dst.len());
+        let (blocks, tail) = src[..n * 4].as_chunks::<32>();
+        let (d_blocks, d_tail) = dst[..n].as_chunks_mut::<8>();
         let zero = V::zero_t(t);
         let one = V::splat_t(t, 1.0);
         let scale = V::splat_t(t, 255.0);
-        for (src, dst) in blocks.iter().zip(dst.as_chunks_mut::<8>().0) {
+        for (src, dst) in blocks.iter().zip(d_blocks) {
             let v = V::from_raw_t(t, _mm256_castsi256_ps(_mm256_loadu_si256(src)));
             let clamped = v.max_fast(zero).min_fast(one);
             let converted = (clamped * scale).to_u8_with::<CFG>();
             dst.copy_from_slice(bytemuck::bytes_of(&converted));
         }
-        super::super::scalar::convert_f32_to_u8_row_scalar(
-            archmage::ScalarToken,
-            tail,
-            &mut dst[blocks.len() * 8..],
-        );
+        super::super::scalar::convert_f32_to_u8_row_scalar(archmage::ScalarToken, tail, d_tail);
     }
 
+    #[cfg(feature = "experimental")]
     #[rite]
     pub(in crate::bytes) fn convert_u16_to_f32_row_v3(_t: X64V3Token, src: &[u8], dst: &mut [u8]) {
         let scale = _mm256_set1_ps(1.0 / 65535.0);
-        let n = src.len() / 2;
-        let mut i = 0;
-        while i + 8 <= n {
-            let s: &[u8; 16] = src[i * 2..i * 2 + 16].try_into().unwrap();
+        let n = (src.len() / 2).min(dst.len() / 4);
+        let (s_chunks, s_rem) = src[..n * 2].as_chunks::<16>();
+        let (d_chunks, d_rem) = dst[..n * 4].as_chunks_mut::<32>();
+        for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
             let v = _mm_loadu_si128(s);
             let wide32 = _mm256_cvtepu16_epi32(v);
             let floats = _mm256_cvtepi32_ps(wide32);
             let result = _mm256_mul_ps(floats, scale);
-            let d: &mut [u8; 32] = (&mut dst[i * 4..i * 4 + 32]).try_into().unwrap();
             _mm256_storeu_si256(d, _mm256_castps_si256(result));
-            i += 8;
         }
-        for j in i..n {
-            let v = u16::from_ne_bytes([src[j * 2], src[j * 2 + 1]]);
-            dst[j * 4..j * 4 + 4].copy_from_slice(&(v as f32 * (1.0 / 65535.0)).to_ne_bytes());
+        for (s, d) in s_rem
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .zip(d_rem.as_chunks_mut::<4>().0.iter_mut())
+        {
+            let v = u16::from_ne_bytes(*s);
+            *d = (v as f32 * (1.0 / 65535.0)).to_ne_bytes();
         }
     }
 
+    #[cfg(feature = "experimental")]
     #[rite]
     pub(in crate::bytes) fn convert_f32_to_u16_row_v3(t: X64V3Token, src: &[u8], dst: &mut [u8]) {
         use magetypes::simd::generic::f32x8 as V;
         const CFG: u32 = magetypes::numerics::IntConvert::new().in_range().bits();
-        let (blocks, tail) = src.as_chunks::<32>();
+        let n = (src.len() / 4).min(dst.len() / 2);
+        let (blocks, tail) = src[..n * 4].as_chunks::<32>();
+        let (d_blocks, d_tail) = dst[..n * 2].as_chunks_mut::<16>();
         let zero = V::zero_t(t);
         let one = V::splat_t(t, 1.0);
         let scale = V::splat_t(t, 65535.0);
-        for (src, dst) in blocks.iter().zip(dst.as_chunks_mut::<16>().0) {
+        for (src, dst) in blocks.iter().zip(d_blocks) {
             let v = V::from_raw_t(t, _mm256_castsi256_ps(_mm256_loadu_si256(src)));
             let clamped = v.max_fast(zero).min_fast(one);
             let converted = (clamped * scale).to_u16_with::<CFG>();
             dst.copy_from_slice(bytemuck::bytes_of(&converted));
         }
-        super::super::scalar::convert_f32_to_u16_row_scalar(
-            archmage::ScalarToken,
-            tail,
-            &mut dst[blocks.len() * 16..],
-        );
+        super::super::scalar::convert_f32_to_u16_row_scalar(archmage::ScalarToken, tail, d_tail);
     }
 
     // -----------------------------------------------------------------------
@@ -1360,10 +1314,10 @@ mod experimental {
         let add128 = _mm256_set1_epi16(128);
         let zero = _mm256_setzero_si256();
 
-        let n = src.len() / 4;
-        let mut i = 0;
-        while i + 8 <= n {
-            let s: &[u8; 32] = src[i * 4..i * 4 + 32].try_into().unwrap();
+        let n = (src.len() / 4).min(dst.len());
+        let (s_chunks, s_rem) = src[..n * 4].as_chunks::<32>();
+        let (d_chunks, d_rem) = dst[..n].as_chunks_mut::<8>();
+        for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
             let pixels = _mm256_loadu_si256(s);
 
             let r8 = _mm256_shuffle_epi8(pixels, r_shuf);
@@ -1387,12 +1341,10 @@ mod experimental {
             let combined = _mm_unpacklo_epi32(lo, hi);
             let mut tmp = [0u8; 16];
             _mm_storeu_si128(&mut tmp, combined);
-            dst[i..i + 8].copy_from_slice(&tmp[..8]);
-            i += 8;
+            d.copy_from_slice(&tmp[..8]);
         }
-        for j in i..n {
-            let px = &src[j * 4..j * 4 + 4];
-            dst[j] = ((px[0] as u16 * w0 as u16
+        for (px, d) in s_rem.as_chunks::<4>().0.iter().zip(d_rem.iter_mut()) {
+            *d = ((px[0] as u16 * w0 as u16
                 + px[1] as u16 * w1 as u16
                 + px[2] as u16 * w2 as u16
                 + 128)
@@ -1442,33 +1394,25 @@ mod experimental {
                 pub(in crate::bytes) fn [<rgb_to_gray_ $matrix _strided_v3>](
                     t: X64V3Token, src: &[u8], dst: &mut [u8], w: usize, h: usize, ss: usize, ds: usize,
                 ) {
-                    for y in 0..h {
-                        luma_3bpp_row_v3(t, &src[y * ss..][..w * 3], &mut dst[y * ds..][..w], $r, $g, $b);
-                    }
+                    strided_copy!(|tok, sr, dr| luma_3bpp_row_v3(tok, sr, dr, $r, $g, $b), t, src, dst, w, h, ss, ds, 3, 1);
                 }
                 #[arcane]
                 pub(in crate::bytes) fn [<bgr_to_gray_ $matrix _strided_v3>](
                     t: X64V3Token, src: &[u8], dst: &mut [u8], w: usize, h: usize, ss: usize, ds: usize,
                 ) {
-                    for y in 0..h {
-                        luma_3bpp_row_v3(t, &src[y * ss..][..w * 3], &mut dst[y * ds..][..w], $b, $g, $r);
-                    }
+                    strided_copy!(|tok, sr, dr| luma_3bpp_row_v3(tok, sr, dr, $b, $g, $r), t, src, dst, w, h, ss, ds, 3, 1);
                 }
                 #[arcane]
                 pub(in crate::bytes) fn [<rgba_to_gray_ $matrix _strided_v3>](
                     t: X64V3Token, src: &[u8], dst: &mut [u8], w: usize, h: usize, ss: usize, ds: usize,
                 ) {
-                    for y in 0..h {
-                        luma_4bpp_row_v3(t, &src[y * ss..][..w * 4], &mut dst[y * ds..][..w], $r, $g, $b);
-                    }
+                    strided_copy!(|tok, sr, dr| luma_4bpp_row_v3(tok, sr, dr, $r, $g, $b), t, src, dst, w, h, ss, ds, 4, 1);
                 }
                 #[arcane]
                 pub(in crate::bytes) fn [<bgra_to_gray_ $matrix _strided_v3>](
                     t: X64V3Token, src: &[u8], dst: &mut [u8], w: usize, h: usize, ss: usize, ds: usize,
                 ) {
-                    for y in 0..h {
-                        luma_4bpp_row_v3(t, &src[y * ss..][..w * 4], &mut dst[y * ds..][..w], $b, $g, $r);
-                    }
+                    strided_copy!(|tok, sr, dr| luma_4bpp_row_v3(tok, sr, dr, $b, $g, $r), t, src, dst, w, h, ss, ds, 4, 1);
                 }
             }
         };
@@ -1482,111 +1426,99 @@ mod experimental {
     // f32 alpha premultiplication — AVX2 rite row implementations
     // -----------------------------------------------------------------------
 
+    #[cfg(feature = "experimental")]
     #[rite]
     pub(in crate::bytes) fn premul_f32_row_v3(_t: X64V3Token, buf: &mut [u8]) {
-        let n = buf.len() / 16;
-        let mut i = 0;
-        while i + 2 <= n {
-            let s: &[u8; 32] = buf[i * 16..i * 16 + 32].try_into().unwrap();
-            let v = _mm256_castsi256_ps(_mm256_loadu_si256(s));
+        let (chunks, rem) = buf.as_chunks_mut::<32>();
+        for chunk in chunks {
+            let v = _mm256_castsi256_ps(_mm256_loadu_si256(chunk));
             let alpha = _mm256_permute_ps::<0xFF>(v);
             let premul = _mm256_mul_ps(v, alpha);
             let result = _mm256_blend_ps::<0b1000_1000>(premul, v);
-            let d: &mut [u8; 32] = (&mut buf[i * 16..i * 16 + 32]).try_into().unwrap();
-            _mm256_storeu_si256(d, _mm256_castps_si256(result));
-            i += 2;
+            _mm256_storeu_si256(chunk, _mm256_castps_si256(result));
         }
-        if i < n {
-            for px in buf[i * 16..].as_chunks_mut::<16>().0.iter_mut() {
-                let r = f32::from_ne_bytes([px[0], px[1], px[2], px[3]]);
-                let g = f32::from_ne_bytes([px[4], px[5], px[6], px[7]]);
-                let b = f32::from_ne_bytes([px[8], px[9], px[10], px[11]]);
-                let a = f32::from_ne_bytes([px[12], px[13], px[14], px[15]]);
-                px[0..4].copy_from_slice(&(r * a).to_ne_bytes());
-                px[4..8].copy_from_slice(&(g * a).to_ne_bytes());
-                px[8..12].copy_from_slice(&(b * a).to_ne_bytes());
-            }
+        for px in rem.as_chunks_mut::<16>().0 {
+            let r = f32::from_ne_bytes([px[0], px[1], px[2], px[3]]);
+            let g = f32::from_ne_bytes([px[4], px[5], px[6], px[7]]);
+            let b = f32::from_ne_bytes([px[8], px[9], px[10], px[11]]);
+            let a = f32::from_ne_bytes([px[12], px[13], px[14], px[15]]);
+            px[0..4].copy_from_slice(&(r * a).to_ne_bytes());
+            px[4..8].copy_from_slice(&(g * a).to_ne_bytes());
+            px[8..12].copy_from_slice(&(b * a).to_ne_bytes());
         }
     }
 
+    #[cfg(feature = "experimental")]
     #[rite]
     pub(in crate::bytes) fn premul_f32_copy_row_v3(_t: X64V3Token, src: &[u8], dst: &mut [u8]) {
-        let n = src.len() / 16;
-        let mut i = 0;
-        while i + 2 <= n {
-            let s: &[u8; 32] = src[i * 16..i * 16 + 32].try_into().unwrap();
+        let n = src.len().min(dst.len());
+        let (s_chunks, s_rem) = src[..n].as_chunks::<32>();
+        let (d_chunks, d_rem) = dst[..n].as_chunks_mut::<32>();
+        for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
             let v = _mm256_castsi256_ps(_mm256_loadu_si256(s));
             let alpha = _mm256_permute_ps::<0xFF>(v);
             let premul = _mm256_mul_ps(v, alpha);
             let result = _mm256_blend_ps::<0b1000_1000>(premul, v);
-            let d: &mut [u8; 32] = (&mut dst[i * 16..i * 16 + 32]).try_into().unwrap();
             _mm256_storeu_si256(d, _mm256_castps_si256(result));
-            i += 2;
         }
-        if i < n {
-            for (s, d) in src[i * 16..]
-                .as_chunks::<16>()
-                .0
-                .iter()
-                .zip(dst[i * 16..].as_chunks_mut::<16>().0.iter_mut())
-            {
-                let r = f32::from_ne_bytes([s[0], s[1], s[2], s[3]]);
-                let g = f32::from_ne_bytes([s[4], s[5], s[6], s[7]]);
-                let b = f32::from_ne_bytes([s[8], s[9], s[10], s[11]]);
-                let a = f32::from_ne_bytes([s[12], s[13], s[14], s[15]]);
-                d[0..4].copy_from_slice(&(r * a).to_ne_bytes());
-                d[4..8].copy_from_slice(&(g * a).to_ne_bytes());
-                d[8..12].copy_from_slice(&(b * a).to_ne_bytes());
-                d[12..16].copy_from_slice(&a.to_ne_bytes());
-            }
+        for (s, d) in s_rem
+            .as_chunks::<16>()
+            .0
+            .iter()
+            .zip(d_rem.as_chunks_mut::<16>().0.iter_mut())
+        {
+            let r = f32::from_ne_bytes([s[0], s[1], s[2], s[3]]);
+            let g = f32::from_ne_bytes([s[4], s[5], s[6], s[7]]);
+            let b = f32::from_ne_bytes([s[8], s[9], s[10], s[11]]);
+            let a = f32::from_ne_bytes([s[12], s[13], s[14], s[15]]);
+            d[0..4].copy_from_slice(&(r * a).to_ne_bytes());
+            d[4..8].copy_from_slice(&(g * a).to_ne_bytes());
+            d[8..12].copy_from_slice(&(b * a).to_ne_bytes());
+            d[12..16].copy_from_slice(&a.to_ne_bytes());
         }
     }
 
+    #[cfg(feature = "experimental")]
     #[rite]
     pub(in crate::bytes) fn unpremul_f32_row_v3(_t: X64V3Token, buf: &mut [u8]) {
         let zero = _mm256_setzero_ps();
         let one = _mm256_set1_ps(1.0);
-        let n = buf.len() / 16;
-        let mut i = 0;
-        while i + 2 <= n {
-            let s: &[u8; 32] = buf[i * 16..i * 16 + 32].try_into().unwrap();
-            let v = _mm256_castsi256_ps(_mm256_loadu_si256(s));
+        let (chunks, rem) = buf.as_chunks_mut::<32>();
+        for chunk in chunks {
+            let v = _mm256_castsi256_ps(_mm256_loadu_si256(chunk));
             let alpha = _mm256_permute_ps::<0xFF>(v);
             let zero_mask = _mm256_cmp_ps::<0>(alpha, zero); // _CMP_EQ_OQ
             let inv_alpha = _mm256_div_ps(one, alpha);
             let unpremul = _mm256_mul_ps(v, inv_alpha);
             let blended = _mm256_blend_ps::<0b1000_1000>(unpremul, v);
             let result = _mm256_andnot_ps(zero_mask, blended);
-            let d: &mut [u8; 32] = (&mut buf[i * 16..i * 16 + 32]).try_into().unwrap();
-            _mm256_storeu_si256(d, _mm256_castps_si256(result));
-            i += 2;
+            _mm256_storeu_si256(chunk, _mm256_castps_si256(result));
         }
-        if i < n {
-            for px in buf[i * 16..].as_chunks_mut::<16>().0.iter_mut() {
-                let r = f32::from_ne_bytes([px[0], px[1], px[2], px[3]]);
-                let g = f32::from_ne_bytes([px[4], px[5], px[6], px[7]]);
-                let b = f32::from_ne_bytes([px[8], px[9], px[10], px[11]]);
-                let a = f32::from_ne_bytes([px[12], px[13], px[14], px[15]]);
-                if a == 0.0 {
-                    px.fill(0);
-                } else {
-                    let inv_a = 1.0 / a;
-                    px[0..4].copy_from_slice(&(r * inv_a).to_ne_bytes());
-                    px[4..8].copy_from_slice(&(g * inv_a).to_ne_bytes());
-                    px[8..12].copy_from_slice(&(b * inv_a).to_ne_bytes());
-                }
+        for px in rem.as_chunks_mut::<16>().0 {
+            let r = f32::from_ne_bytes([px[0], px[1], px[2], px[3]]);
+            let g = f32::from_ne_bytes([px[4], px[5], px[6], px[7]]);
+            let b = f32::from_ne_bytes([px[8], px[9], px[10], px[11]]);
+            let a = f32::from_ne_bytes([px[12], px[13], px[14], px[15]]);
+            if a == 0.0 {
+                px.fill(0);
+            } else {
+                let inv_a = 1.0 / a;
+                px[0..4].copy_from_slice(&(r * inv_a).to_ne_bytes());
+                px[4..8].copy_from_slice(&(g * inv_a).to_ne_bytes());
+                px[8..12].copy_from_slice(&(b * inv_a).to_ne_bytes());
             }
         }
     }
 
+    #[cfg(feature = "experimental")]
     #[rite]
     pub(in crate::bytes) fn unpremul_f32_copy_row_v3(_t: X64V3Token, src: &[u8], dst: &mut [u8]) {
         let zero = _mm256_setzero_ps();
         let one = _mm256_set1_ps(1.0);
-        let n = src.len() / 16;
-        let mut i = 0;
-        while i + 2 <= n {
-            let s: &[u8; 32] = src[i * 16..i * 16 + 32].try_into().unwrap();
+        let n = src.len().min(dst.len());
+        let (s_chunks, s_rem) = src[..n].as_chunks::<32>();
+        let (d_chunks, d_rem) = dst[..n].as_chunks_mut::<32>();
+        for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
             let v = _mm256_castsi256_ps(_mm256_loadu_si256(s));
             let alpha = _mm256_permute_ps::<0xFF>(v);
             let zero_mask = _mm256_cmp_ps::<0>(alpha, zero);
@@ -1594,53 +1526,54 @@ mod experimental {
             let unpremul = _mm256_mul_ps(v, inv_alpha);
             let blended = _mm256_blend_ps::<0b1000_1000>(unpremul, v);
             let result = _mm256_andnot_ps(zero_mask, blended);
-            let d: &mut [u8; 32] = (&mut dst[i * 16..i * 16 + 32]).try_into().unwrap();
             _mm256_storeu_si256(d, _mm256_castps_si256(result));
-            i += 2;
         }
-        if i < n {
-            for (s, d) in src[i * 16..]
-                .as_chunks::<16>()
-                .0
-                .iter()
-                .zip(dst[i * 16..].as_chunks_mut::<16>().0.iter_mut())
-            {
-                let r = f32::from_ne_bytes([s[0], s[1], s[2], s[3]]);
-                let g = f32::from_ne_bytes([s[4], s[5], s[6], s[7]]);
-                let b = f32::from_ne_bytes([s[8], s[9], s[10], s[11]]);
-                let a = f32::from_ne_bytes([s[12], s[13], s[14], s[15]]);
-                if a == 0.0 {
-                    d.fill(0);
-                } else {
-                    let inv_a = 1.0 / a;
-                    d[0..4].copy_from_slice(&(r * inv_a).to_ne_bytes());
-                    d[4..8].copy_from_slice(&(g * inv_a).to_ne_bytes());
-                    d[8..12].copy_from_slice(&(b * inv_a).to_ne_bytes());
-                    d[12..16].copy_from_slice(&a.to_ne_bytes());
-                }
+        for (s, d) in s_rem
+            .as_chunks::<16>()
+            .0
+            .iter()
+            .zip(d_rem.as_chunks_mut::<16>().0.iter_mut())
+        {
+            let r = f32::from_ne_bytes([s[0], s[1], s[2], s[3]]);
+            let g = f32::from_ne_bytes([s[4], s[5], s[6], s[7]]);
+            let b = f32::from_ne_bytes([s[8], s[9], s[10], s[11]]);
+            let a = f32::from_ne_bytes([s[12], s[13], s[14], s[15]]);
+            if a == 0.0 {
+                d.fill(0);
+            } else {
+                let inv_a = 1.0 / a;
+                d[0..4].copy_from_slice(&(r * inv_a).to_ne_bytes());
+                d[4..8].copy_from_slice(&(g * inv_a).to_ne_bytes());
+                d[8..12].copy_from_slice(&(b * inv_a).to_ne_bytes());
+                d[12..16].copy_from_slice(&a.to_ne_bytes());
             }
         }
     }
 
     // Premul arcane contiguous wrappers
+    #[cfg(feature = "experimental")]
     #[arcane]
     pub(in crate::bytes) fn premul_f32_impl_v3(t: X64V3Token, b: &mut [u8]) {
         premul_f32_row_v3(t, b);
     }
+    #[cfg(feature = "experimental")]
     #[arcane]
     pub(in crate::bytes) fn premul_f32_copy_impl_v3(t: X64V3Token, s: &[u8], d: &mut [u8]) {
         premul_f32_copy_row_v3(t, s, d);
     }
+    #[cfg(feature = "experimental")]
     #[arcane]
     pub(in crate::bytes) fn unpremul_f32_impl_v3(t: X64V3Token, b: &mut [u8]) {
         unpremul_f32_row_v3(t, b);
     }
+    #[cfg(feature = "experimental")]
     #[arcane]
     pub(in crate::bytes) fn unpremul_f32_copy_impl_v3(t: X64V3Token, s: &[u8], d: &mut [u8]) {
         unpremul_f32_copy_row_v3(t, s, d);
     }
 
     // Premul arcane strided wrappers
+    #[cfg(feature = "experimental")]
     #[arcane]
     pub(in crate::bytes) fn premul_f32_strided_v3(
         t: X64V3Token,
@@ -1649,10 +1582,9 @@ mod experimental {
         h: usize,
         stride: usize,
     ) {
-        for y in 0..h {
-            premul_f32_row_v3(t, &mut buf[y * stride..][..w * 16]);
-        }
+        strided_inplace!(premul_f32_row_v3, t, buf, w, h, stride, 16);
     }
+    #[cfg(feature = "experimental")]
     #[arcane]
     pub(in crate::bytes) fn premul_f32_copy_strided_v3(
         t: X64V3Token,
@@ -1663,10 +1595,9 @@ mod experimental {
         ss: usize,
         ds: usize,
     ) {
-        for y in 0..h {
-            premul_f32_copy_row_v3(t, &src[y * ss..][..w * 16], &mut dst[y * ds..][..w * 16]);
-        }
+        strided_copy!(premul_f32_copy_row_v3, t, src, dst, w, h, ss, ds, 16, 16);
     }
+    #[cfg(feature = "experimental")]
     #[arcane]
     pub(in crate::bytes) fn unpremul_f32_strided_v3(
         t: X64V3Token,
@@ -1675,10 +1606,9 @@ mod experimental {
         h: usize,
         stride: usize,
     ) {
-        for y in 0..h {
-            unpremul_f32_row_v3(t, &mut buf[y * stride..][..w * 16]);
-        }
+        strided_inplace!(unpremul_f32_row_v3, t, buf, w, h, stride, 16);
     }
+    #[cfg(feature = "experimental")]
     #[arcane]
     pub(in crate::bytes) fn unpremul_f32_copy_strided_v3(
         t: X64V3Token,
@@ -1689,9 +1619,7 @@ mod experimental {
         ss: usize,
         ds: usize,
     ) {
-        for y in 0..h {
-            unpremul_f32_copy_row_v3(t, &src[y * ss..][..w * 16], &mut dst[y * ds..][..w * 16]);
-        }
+        strided_copy!(unpremul_f32_copy_row_v3, t, src, dst, w, h, ss, ds, 16, 16);
     }
 
     // Depth conversion arcane contiguous wrappers
@@ -1703,18 +1631,22 @@ mod experimental {
     pub(in crate::bytes) fn convert_u16_to_u8_impl_v3(t: X64V3Token, s: &[u8], d: &mut [u8]) {
         convert_u16_to_u8_row_v3(t, s, d);
     }
+    #[cfg(feature = "experimental")]
     #[arcane]
     pub(in crate::bytes) fn convert_u8_to_f32_impl_v3(t: X64V3Token, s: &[u8], d: &mut [u8]) {
         convert_u8_to_f32_row_v3(t, s, d);
     }
+    #[cfg(feature = "experimental")]
     #[arcane]
     pub(in crate::bytes) fn convert_f32_to_u8_impl_v3(t: X64V3Token, s: &[u8], d: &mut [u8]) {
         convert_f32_to_u8_row_v3(t, s, d);
     }
+    #[cfg(feature = "experimental")]
     #[arcane]
     pub(in crate::bytes) fn convert_u16_to_f32_impl_v3(t: X64V3Token, s: &[u8], d: &mut [u8]) {
         convert_u16_to_f32_row_v3(t, s, d);
     }
+    #[cfg(feature = "experimental")]
     #[arcane]
     pub(in crate::bytes) fn convert_f32_to_u16_impl_v3(t: X64V3Token, s: &[u8], d: &mut [u8]) {
         convert_f32_to_u16_row_v3(t, s, d);
@@ -1731,9 +1663,7 @@ mod experimental {
         ss: usize,
         ds: usize,
     ) {
-        for y in 0..h {
-            convert_u8_to_u16_row_v3(t, &src[y * ss..][..w], &mut dst[y * ds..][..w * 2]);
-        }
+        strided_copy!(convert_u8_to_u16_row_v3, t, src, dst, w, h, ss, ds, 1, 2);
     }
     #[arcane]
     pub(in crate::bytes) fn convert_u16_to_u8_strided_v3(
@@ -1745,10 +1675,9 @@ mod experimental {
         ss: usize,
         ds: usize,
     ) {
-        for y in 0..h {
-            convert_u16_to_u8_row_v3(t, &src[y * ss..][..w * 2], &mut dst[y * ds..][..w]);
-        }
+        strided_copy!(convert_u16_to_u8_row_v3, t, src, dst, w, h, ss, ds, 2, 1);
     }
+    #[cfg(feature = "experimental")]
     #[arcane]
     pub(in crate::bytes) fn convert_u8_to_f32_strided_v3(
         t: X64V3Token,
@@ -1759,10 +1688,9 @@ mod experimental {
         ss: usize,
         ds: usize,
     ) {
-        for y in 0..h {
-            convert_u8_to_f32_row_v3(t, &src[y * ss..][..w], &mut dst[y * ds..][..w * 4]);
-        }
+        strided_copy!(convert_u8_to_f32_row_v3, t, src, dst, w, h, ss, ds, 1, 4);
     }
+    #[cfg(feature = "experimental")]
     #[arcane]
     pub(in crate::bytes) fn convert_f32_to_u8_strided_v3(
         t: X64V3Token,
@@ -1773,10 +1701,9 @@ mod experimental {
         ss: usize,
         ds: usize,
     ) {
-        for y in 0..h {
-            convert_f32_to_u8_row_v3(t, &src[y * ss..][..w * 4], &mut dst[y * ds..][..w]);
-        }
+        strided_copy!(convert_f32_to_u8_row_v3, t, src, dst, w, h, ss, ds, 4, 1);
     }
+    #[cfg(feature = "experimental")]
     #[arcane]
     pub(in crate::bytes) fn convert_u16_to_f32_strided_v3(
         t: X64V3Token,
@@ -1787,10 +1714,9 @@ mod experimental {
         ss: usize,
         ds: usize,
     ) {
-        for y in 0..h {
-            convert_u16_to_f32_row_v3(t, &src[y * ss..][..w * 2], &mut dst[y * ds..][..w * 4]);
-        }
+        strided_copy!(convert_u16_to_f32_row_v3, t, src, dst, w, h, ss, ds, 2, 4);
     }
+    #[cfg(feature = "experimental")]
     #[arcane]
     pub(in crate::bytes) fn convert_f32_to_u16_strided_v3(
         t: X64V3Token,
@@ -1801,11 +1727,8 @@ mod experimental {
         ss: usize,
         ds: usize,
     ) {
-        for y in 0..h {
-            convert_f32_to_u16_row_v3(t, &src[y * ss..][..w * 4], &mut dst[y * ds..][..w * 2]);
-        }
+        strided_copy!(convert_f32_to_u16_row_v3, t, src, dst, w, h, ss, ds, 4, 2);
     }
 }
 
-#[cfg(feature = "experimental")]
-pub(super) use experimental::*;
+pub(super) use sample_ops::*;

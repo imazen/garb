@@ -11,37 +11,19 @@
 #
 #   pub modules                                 3
 #   pub types (struct/enum/trait/alias)         4
-#   free functions                            211
+#   free functions                            151
 #   inherent methods                            4
 #   trait roster entries (type × trait)        51
 #
 # per-module pub lines:
 #   (root)                           15
-#   bytes                           100
+#   bytes                            40
 #   deinterleave                     18
 #   imgref                           39
 #   typed_rgb                        50
 
-## items (222 lines)
+## items (162 lines)
 
-pub fn bytes::bgr_to_gray(&[u8], &mut [u8]) -> core::result::Result<(), SizeError>
-pub fn bytes::bgr_to_gray_bt2020(&[u8], &mut [u8]) -> core::result::Result<(), SizeError>
-pub fn bytes::bgr_to_gray_bt2020_strided(&[u8], &mut [u8], usize, usize, usize, usize) -> core::result::Result<(), SizeError>
-pub fn bytes::bgr_to_gray_bt601(&[u8], &mut [u8]) -> core::result::Result<(), SizeError>
-pub fn bytes::bgr_to_gray_bt601_strided(&[u8], &mut [u8], usize, usize, usize, usize) -> core::result::Result<(), SizeError>
-pub fn bytes::bgr_to_gray_bt709(&[u8], &mut [u8]) -> core::result::Result<(), SizeError>
-pub fn bytes::bgr_to_gray_bt709_strided(&[u8], &mut [u8], usize, usize, usize, usize) -> core::result::Result<(), SizeError>
-pub fn bytes::bgr_to_gray_identity(&[u8], &mut [u8]) -> core::result::Result<(), SizeError>
-pub fn bytes::bgr_to_gray_identity_strided(&[u8], &mut [u8], usize, usize, usize, usize) -> core::result::Result<(), SizeError>
-pub fn bytes::bgra_to_gray(&[u8], &mut [u8]) -> core::result::Result<(), SizeError>
-pub fn bytes::bgra_to_gray_bt2020(&[u8], &mut [u8]) -> core::result::Result<(), SizeError>
-pub fn bytes::bgra_to_gray_bt2020_strided(&[u8], &mut [u8], usize, usize, usize, usize) -> core::result::Result<(), SizeError>
-pub fn bytes::bgra_to_gray_bt601(&[u8], &mut [u8]) -> core::result::Result<(), SizeError>
-pub fn bytes::bgra_to_gray_bt601_strided(&[u8], &mut [u8], usize, usize, usize, usize) -> core::result::Result<(), SizeError>
-pub fn bytes::bgra_to_gray_bt709(&[u8], &mut [u8]) -> core::result::Result<(), SizeError>
-pub fn bytes::bgra_to_gray_bt709_strided(&[u8], &mut [u8], usize, usize, usize, usize) -> core::result::Result<(), SizeError>
-pub fn bytes::bgra_to_gray_identity(&[u8], &mut [u8]) -> core::result::Result<(), SizeError>
-pub fn bytes::bgra_to_gray_identity_strided(&[u8], &mut [u8], usize, usize, usize, usize) -> core::result::Result<(), SizeError>
 pub fn bytes::bgra_to_rgb565(&[u8], &mut [u8]) -> core::result::Result<(), SizeError>
 pub fn bytes::bgra_to_rgb565_strided(&[u8], &mut [u8], usize, usize, usize, usize) -> core::result::Result<(), SizeError>
 pub fn bytes::bgra_to_rgba4444(&[u8], &mut [u8]) -> core::result::Result<(), SizeError>
@@ -52,51 +34,18 @@ pub fn bytes::convert_f32_to_u8(&[u8], &mut [u8]) -> core::result::Result<(), Si
 pub fn bytes::convert_f32_to_u8_strided(&[u8], &mut [u8], usize, usize, usize, usize) -> core::result::Result<(), SizeError>
 pub fn bytes::convert_u16_to_f32(&[u8], &mut [u8]) -> core::result::Result<(), SizeError>
 pub fn bytes::convert_u16_to_f32_strided(&[u8], &mut [u8], usize, usize, usize, usize) -> core::result::Result<(), SizeError>
-pub fn bytes::convert_u16_to_u8(&[u8], &mut [u8]) -> core::result::Result<(), SizeError>
-pub fn bytes::convert_u16_to_u8_strided(&[u8], &mut [u8], usize, usize, usize, usize) -> core::result::Result<(), SizeError>
 pub fn bytes::convert_u8_to_f32(&[u8], &mut [u8]) -> core::result::Result<(), SizeError>
 pub fn bytes::convert_u8_to_f32_strided(&[u8], &mut [u8], usize, usize, usize, usize) -> core::result::Result<(), SizeError>
-pub fn bytes::convert_u8_to_u16(&[u8], &mut [u8]) -> core::result::Result<(), SizeError>
-pub fn bytes::convert_u8_to_u16_strided(&[u8], &mut [u8], usize, usize, usize, usize) -> core::result::Result<(), SizeError>
-pub fn bytes::gray_alpha_to_bgr(&[u8], &mut [u8]) -> core::result::Result<(), SizeError>
-pub fn bytes::gray_alpha_to_bgr_strided(&[u8], &mut [u8], usize, usize, usize, usize) -> core::result::Result<(), SizeError>
-pub fn bytes::gray_alpha_to_gray(&[u8], &mut [u8]) -> core::result::Result<(), SizeError>
-pub fn bytes::gray_alpha_to_gray_strided(&[u8], &mut [u8], usize, usize, usize, usize) -> core::result::Result<(), SizeError>
-pub fn bytes::gray_alpha_to_rgb(&[u8], &mut [u8]) -> core::result::Result<(), SizeError>
-pub fn bytes::gray_alpha_to_rgb_strided(&[u8], &mut [u8], usize, usize, usize, usize) -> core::result::Result<(), SizeError>
-pub fn bytes::gray_to_bgr(&[u8], &mut [u8]) -> core::result::Result<(), SizeError>
-pub fn bytes::gray_to_bgr_strided(&[u8], &mut [u8], usize, usize, usize, usize) -> core::result::Result<(), SizeError>
-pub fn bytes::gray_to_gray_alpha(&[u8], &mut [u8]) -> core::result::Result<(), SizeError>
-pub fn bytes::gray_to_gray_alpha_strided(&[u8], &mut [u8], usize, usize, usize, usize) -> core::result::Result<(), SizeError>
-pub fn bytes::gray_to_rgb(&[u8], &mut [u8]) -> core::result::Result<(), SizeError>
-pub fn bytes::gray_to_rgb_strided(&[u8], &mut [u8], usize, usize, usize, usize) -> core::result::Result<(), SizeError>
-pub fn bytes::premultiply_alpha_bgra_u8(&mut [u8]) -> core::result::Result<(), SizeError>
-pub fn bytes::premultiply_alpha_bgra_u8_copy(&[u8], &mut [u8]) -> core::result::Result<(), SizeError>
-pub fn bytes::premultiply_alpha_bgra_u8_copy_strided(&[u8], &mut [u8], usize, usize, usize, usize) -> core::result::Result<(), SizeError>
-pub fn bytes::premultiply_alpha_bgra_u8_strided(&mut [u8], usize, usize, usize) -> core::result::Result<(), SizeError>
 pub fn bytes::premultiply_alpha_f32(&mut [u8]) -> core::result::Result<(), SizeError>
 pub fn bytes::premultiply_alpha_f32_copy(&[u8], &mut [u8]) -> core::result::Result<(), SizeError>
 pub fn bytes::premultiply_alpha_f32_copy_strided(&[u8], &mut [u8], usize, usize, usize, usize) -> core::result::Result<(), SizeError>
 pub fn bytes::premultiply_alpha_f32_strided(&mut [u8], usize, usize, usize) -> core::result::Result<(), SizeError>
 pub fn bytes::premultiply_alpha_rgba_f32(&mut [u8]) -> core::result::Result<(), SizeError>
 pub fn bytes::premultiply_alpha_rgba_f32_copy(&[u8], &mut [u8]) -> core::result::Result<(), SizeError>
-pub fn bytes::premultiply_alpha_rgba_u8(&mut [u8]) -> core::result::Result<(), SizeError>
-pub fn bytes::premultiply_alpha_rgba_u8_copy(&[u8], &mut [u8]) -> core::result::Result<(), SizeError>
-pub fn bytes::premultiply_alpha_rgba_u8_copy_strided(&[u8], &mut [u8], usize, usize, usize, usize) -> core::result::Result<(), SizeError>
-pub fn bytes::premultiply_alpha_rgba_u8_strided(&mut [u8], usize, usize, usize) -> core::result::Result<(), SizeError>
 pub fn bytes::rgb565_to_bgra(&[u8], &mut [u8]) -> core::result::Result<(), SizeError>
 pub fn bytes::rgb565_to_bgra_strided(&[u8], &mut [u8], usize, usize, usize, usize) -> core::result::Result<(), SizeError>
 pub fn bytes::rgb565_to_rgba(&[u8], &mut [u8]) -> core::result::Result<(), SizeError>
 pub fn bytes::rgb565_to_rgba_strided(&[u8], &mut [u8], usize, usize, usize, usize) -> core::result::Result<(), SizeError>
-pub fn bytes::rgb_to_gray(&[u8], &mut [u8]) -> core::result::Result<(), SizeError>
-pub fn bytes::rgb_to_gray_bt2020(&[u8], &mut [u8]) -> core::result::Result<(), SizeError>
-pub fn bytes::rgb_to_gray_bt2020_strided(&[u8], &mut [u8], usize, usize, usize, usize) -> core::result::Result<(), SizeError>
-pub fn bytes::rgb_to_gray_bt601(&[u8], &mut [u8]) -> core::result::Result<(), SizeError>
-pub fn bytes::rgb_to_gray_bt601_strided(&[u8], &mut [u8], usize, usize, usize, usize) -> core::result::Result<(), SizeError>
-pub fn bytes::rgb_to_gray_bt709(&[u8], &mut [u8]) -> core::result::Result<(), SizeError>
-pub fn bytes::rgb_to_gray_bt709_strided(&[u8], &mut [u8], usize, usize, usize, usize) -> core::result::Result<(), SizeError>
-pub fn bytes::rgb_to_gray_identity(&[u8], &mut [u8]) -> core::result::Result<(), SizeError>
-pub fn bytes::rgb_to_gray_identity_strided(&[u8], &mut [u8], usize, usize, usize, usize) -> core::result::Result<(), SizeError>
 pub fn bytes::rgba1010102_to_rgba16(&[u8], &mut [u16]) -> core::result::Result<(), SizeError>
 pub fn bytes::rgba1010102_to_rgba16_strided(&[u8], &mut [u16], usize, usize, usize, usize) -> core::result::Result<(), SizeError>
 pub fn bytes::rgba16_to_rgba1010102(&[u16], &mut [u8]) -> core::result::Result<(), SizeError>
@@ -105,15 +54,6 @@ pub fn bytes::rgba4444_to_bgra(&[u8], &mut [u8]) -> core::result::Result<(), Siz
 pub fn bytes::rgba4444_to_bgra_strided(&[u8], &mut [u8], usize, usize, usize, usize) -> core::result::Result<(), SizeError>
 pub fn bytes::rgba4444_to_rgba(&[u8], &mut [u8]) -> core::result::Result<(), SizeError>
 pub fn bytes::rgba4444_to_rgba_strided(&[u8], &mut [u8], usize, usize, usize, usize) -> core::result::Result<(), SizeError>
-pub fn bytes::rgba_to_gray(&[u8], &mut [u8]) -> core::result::Result<(), SizeError>
-pub fn bytes::rgba_to_gray_bt2020(&[u8], &mut [u8]) -> core::result::Result<(), SizeError>
-pub fn bytes::rgba_to_gray_bt2020_strided(&[u8], &mut [u8], usize, usize, usize, usize) -> core::result::Result<(), SizeError>
-pub fn bytes::rgba_to_gray_bt601(&[u8], &mut [u8]) -> core::result::Result<(), SizeError>
-pub fn bytes::rgba_to_gray_bt601_strided(&[u8], &mut [u8], usize, usize, usize, usize) -> core::result::Result<(), SizeError>
-pub fn bytes::rgba_to_gray_bt709(&[u8], &mut [u8]) -> core::result::Result<(), SizeError>
-pub fn bytes::rgba_to_gray_bt709_strided(&[u8], &mut [u8], usize, usize, usize, usize) -> core::result::Result<(), SizeError>
-pub fn bytes::rgba_to_gray_identity(&[u8], &mut [u8]) -> core::result::Result<(), SizeError>
-pub fn bytes::rgba_to_gray_identity_strided(&[u8], &mut [u8], usize, usize, usize, usize) -> core::result::Result<(), SizeError>
 pub fn bytes::rgba_to_rgb565(&[u8], &mut [u8]) -> core::result::Result<(), SizeError>
 pub fn bytes::rgba_to_rgb565_strided(&[u8], &mut [u8], usize, usize, usize, usize) -> core::result::Result<(), SizeError>
 pub fn bytes::rgba_to_rgba4444(&[u8], &mut [u8]) -> core::result::Result<(), SizeError>
