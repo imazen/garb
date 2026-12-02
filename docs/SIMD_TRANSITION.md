@@ -8,8 +8,9 @@ Garb.
 
 Garb 0.3 removes the deprecated float depth and alpha conversions and the
 `garb::deinterleave` module, including the tokenless array hooks. Use
-`zenpixels-convert` for float pixel conversion. `zenpixels::plane` provides
-`Plane` and `PlanarSlice` for strided planar buffers.
+`zenpixels-convert` for float pixel conversion. Code that still calls
+`garb::deinterleave` can stay on Garb 0.2. Zenpixels 0.5 introduces
+`Plane` and `PlanarSlice` in `zenpixels::plane` for strided planar buffers.
 
 ## Branch and PR inventory (2026-11-05)
 

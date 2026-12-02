@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased] - 0.3.0
+## [0.3.0] - 2026-12-02
 
 ### Removed
 
@@ -8,7 +8,9 @@
   converters, their aliases and strided variants, the `Rgba<f32>` alpha
   helpers in `typed_rgb` and `imgref`, and the `deinterleave` module with
   its array chunk hooks. Use `zenpixels-convert` for float pixel
-  conversion and `zenpixels::plane` for strided planar buffers.
+  conversion. Code that still calls `garb::deinterleave` can stay on
+  Garb 0.2. Zenpixels 0.5 introduces `zenpixels::plane` types for
+  strided planar buffers.
 
 ### Changed
 

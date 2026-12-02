@@ -17,6 +17,7 @@ concurrency:
 
 jobs:
   bench:
+    if: github.repository_owner == 'imazen'
     strategy:
       fail-fast: false
       matrix:
@@ -48,6 +49,7 @@ jobs:
             target/criterion/
 
   bench-wasm:
+    if: github.repository_owner == 'imazen'
     name: bench (WASM SIMD128)
     runs-on: ubuntu-latest
     env:

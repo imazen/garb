@@ -20,6 +20,7 @@ concurrency:
 jobs:
   # Native test matrix
   test:
+    if: github.repository_owner == 'imazen'
     strategy:
       fail-fast: false
       matrix:
@@ -45,6 +46,7 @@ jobs:
 
   # Windows 32-bit cross test
   test-win32:
+    if: github.repository_owner == 'imazen'
     name: test (Windows i686)
     runs-on: windows-latest
     steps:
@@ -59,6 +61,7 @@ jobs:
   # Linux 32-bit cross test (catches glibc-specific 32-bit bugs the
   # Windows i686 job misses; required by repo policy).
   test-linux-i686:
+    if: github.repository_owner == 'imazen'
     name: test (Linux i686)
     runs-on: ubuntu-latest
     env:
@@ -74,6 +77,7 @@ jobs:
 
   # WASM tests via wasmtime
   wasm:
+    if: github.repository_owner == 'imazen'
     name: test (wasm32-wasip1)
     runs-on: ubuntu-latest
     env:
@@ -101,6 +105,7 @@ jobs:
 
   # Lint
   lint:
+    if: github.repository_owner == 'imazen'
     name: clippy + fmt
     runs-on: ubuntu-latest
     steps:
@@ -120,6 +125,7 @@ jobs:
 
   # Code coverage
   coverage:
+    if: github.repository_owner == 'imazen'
     name: coverage
     runs-on: ubuntu-latest
     steps:
@@ -137,6 +143,7 @@ jobs:
 
   # MSRV check
   msrv:
+    if: github.repository_owner == 'imazen'
     name: MSRV (1.89)
     runs-on: ubuntu-latest
     steps:

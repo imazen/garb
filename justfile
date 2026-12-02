@@ -24,7 +24,7 @@ beta-check:
 beta-library-check:
     cargo test --locked --all-features --lib
 
-# Cover optional packed/float formats in the current strict lint gate.
+# Cover optional packed formats in the current strict lint gate.
 beta-all-formats-check:
     cargo fmt --check
     cargo check --locked --benches
@@ -41,7 +41,7 @@ precision-depth-check:
 release-check:
     cargo test --all-targets --all-features
     cargo test --doc --all-features
-    cargo +1.98.1 semver-checks --baseline-version 0.2.8
+    cargo semver-checks --baseline-version 0.2.9
 
 precision-policies:
     cargo run --release --all-features --example precision_policies
