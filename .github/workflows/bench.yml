@@ -73,31 +73,3 @@ jobs:
         with:
           name: bench-WASM SIMD128
           path: bench-output.txt
-
-  # Diagnostic: test with cross-compiled aarch64 under QEMU on x86_64
-  bench-qemu-aarch64:
-    name: bench (QEMU aarch64)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-unknown-linux-gnu
-      - name: Install cross-compilation tools
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq qemu-user-static gcc-aarch64-linux-gnu
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: qemu-aarch64
-      - name: Run benchmarks under QEMU
-        env:
-          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER: qemu-aarch64-static -L /usr/aarch64-linux-gnu
-          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
-        run: |
-          cargo bench --features experimental --bench swizzle --target aarch64-unknown-linux-gnu -- --noplot 2>&1 | tee bench-output.txt
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: bench-QEMU aarch64
-          path: bench-output.txt
