@@ -653,17 +653,18 @@ pub(super) fn gray_alpha_to_4bpp_alpha_first_strided_neon(
 // truncating vcvtq_u32_f32 to match Rust's saturating `as` cast.
 // ===========================================================================
 
-#[cfg(feature = "experimental")]
-mod experimental {
+mod sample_ops {
     use archmage::prelude::*;
 
     /// Reinterpret 16 bytes as 4 × f32 lanes.
+    #[cfg(feature = "experimental")]
     #[rite]
     fn load_f32x4(_t: NeonToken, chunk: &[u8; 16]) -> float32x4_t {
         vreinterpretq_f32_u8(vld1q_u8(chunk))
     }
 
     /// Store 4 × f32 lanes as 16 bytes.
+    #[cfg(feature = "experimental")]
     #[rite]
     fn store_f32x4(_t: NeonToken, chunk: &mut [u8; 16], v: float32x4_t) {
         vst1q_u8(chunk, vreinterpretq_u8_f32(v));
@@ -721,6 +722,7 @@ mod experimental {
     }
 
     /// Normalize u8 using a rounded f32 reciprocal. 16 elements/iter.
+    #[cfg(feature = "experimental")]
     #[rite]
     pub(in crate::bytes) fn convert_u8_to_f32_row_neon(_t: NeonToken, src: &[u8], dst: &mut [u8]) {
         let scale = vdupq_n_f32(1.0 / 255.0);
@@ -751,6 +753,7 @@ mod experimental {
     }
 
     /// Normalize u16 using a rounded f32 reciprocal. 8 elements/iter.
+    #[cfg(feature = "experimental")]
     #[rite]
     pub(in crate::bytes) fn convert_u16_to_f32_row_neon(_t: NeonToken, src: &[u8], dst: &mut [u8]) {
         let scale = vdupq_n_f32(1.0 / 65535.0);
@@ -778,6 +781,7 @@ mod experimental {
         }
     }
 
+    #[cfg(feature = "experimental")]
     #[rite]
     pub(in crate::bytes) fn convert_f32_to_u8_row_neon(t: NeonToken, src: &[u8], dst: &mut [u8]) {
         use magetypes::simd::generic::f32x4 as V;
@@ -797,6 +801,7 @@ mod experimental {
         super::super::scalar::convert_f32_to_u8_row_scalar(archmage::ScalarToken, tail, d_tail);
     }
 
+    #[cfg(feature = "experimental")]
     #[rite]
     pub(in crate::bytes) fn convert_f32_to_u16_row_neon(t: NeonToken, src: &[u8], dst: &mut [u8]) {
         use magetypes::simd::generic::f32x4 as V;
@@ -821,6 +826,7 @@ mod experimental {
     // -----------------------------------------------------------------------
 
     /// Lane mask selecting only the alpha lane (lane 3).
+    #[cfg(feature = "experimental")]
     #[rite]
     fn alpha_lane_mask(_t: NeonToken) -> uint32x4_t {
         let m: [u32; 4] = [0, 0, 0, u32::MAX];
@@ -828,6 +834,7 @@ mod experimental {
     }
 
     /// `C' = C * A`, alpha preserved.
+    #[cfg(feature = "experimental")]
     #[rite]
     fn premul_px(_t: NeonToken, v: float32x4_t, keep_a: uint32x4_t) -> float32x4_t {
         vbslq_f32(keep_a, v, vmulq_laneq_f32::<3>(v, v))
@@ -837,6 +844,7 @@ mod experimental {
     ///
     /// Branchless: the scalar path's `if a == 0.0` becomes a vceqzq_f32 mask
     /// plus a select, which is what makes this worth vectorizing at all.
+    #[cfg(feature = "experimental")]
     #[rite]
     fn unpremul_px(_t: NeonToken, v: float32x4_t, keep_a: uint32x4_t) -> float32x4_t {
         let a = vdupq_laneq_f32::<3>(v);
@@ -846,6 +854,7 @@ mod experimental {
         vbslq_f32(zero_mask, vdupq_n_f32(0.0), vbslq_f32(keep_a, v, scaled))
     }
 
+    #[cfg(feature = "experimental")]
     #[rite]
     pub(in crate::bytes) fn premul_f32_row_neon(_t: NeonToken, buf: &mut [u8]) {
         let keep_a = alpha_lane_mask(_t);
@@ -854,6 +863,7 @@ mod experimental {
         }
     }
 
+    #[cfg(feature = "experimental")]
     #[rite]
     pub(in crate::bytes) fn premul_f32_copy_row_neon(_t: NeonToken, src: &[u8], dst: &mut [u8]) {
         let keep_a = alpha_lane_mask(_t);
@@ -871,6 +881,7 @@ mod experimental {
     ///
     /// Avoids vld4q_f32 (which needs an f32-aligned `&[f32; 16]`; our buffers
     /// are `&[u8]`) and lets one vdivq_f32 serve four pixels instead of one.
+    #[cfg(feature = "experimental")]
     #[rite]
     fn transpose4(
         _t: NeonToken,
@@ -892,6 +903,7 @@ mod experimental {
     }
 
     /// Unpremultiply 4 pixels held as planes. One divide serves all four.
+    #[cfg(feature = "experimental")]
     #[rite]
     fn unpremul_planes(
         _t: NeonToken,
@@ -913,6 +925,7 @@ mod experimental {
         )
     }
 
+    #[cfg(feature = "experimental")]
     #[rite]
     pub(in crate::bytes) fn unpremul_f32_row_neon(_t: NeonToken, buf: &mut [u8]) {
         let keep_a = alpha_lane_mask(_t);
@@ -939,6 +952,7 @@ mod experimental {
         }
     }
 
+    #[cfg(feature = "experimental")]
     #[rite]
     pub(in crate::bytes) fn unpremul_f32_copy_row_neon(_t: NeonToken, src: &[u8], dst: &mut [u8]) {
         let keep_a = alpha_lane_mask(_t);
@@ -986,6 +1000,7 @@ mod experimental {
             }
         };
     }
+    #[cfg(feature = "experimental")]
     macro_rules! neon_inplace_impl {
         ($name:ident, $row:ident) => {
             #[arcane]
@@ -997,13 +1012,21 @@ mod experimental {
 
     neon_copy_impl!(convert_u8_to_u16_impl_neon, convert_u8_to_u16_row_neon);
     neon_copy_impl!(convert_u16_to_u8_impl_neon, convert_u16_to_u8_row_neon);
+    #[cfg(feature = "experimental")]
     neon_copy_impl!(convert_u8_to_f32_impl_neon, convert_u8_to_f32_row_neon);
+    #[cfg(feature = "experimental")]
     neon_copy_impl!(convert_f32_to_u8_impl_neon, convert_f32_to_u8_row_neon);
+    #[cfg(feature = "experimental")]
     neon_copy_impl!(convert_u16_to_f32_impl_neon, convert_u16_to_f32_row_neon);
+    #[cfg(feature = "experimental")]
     neon_copy_impl!(convert_f32_to_u16_impl_neon, convert_f32_to_u16_row_neon);
+    #[cfg(feature = "experimental")]
     neon_copy_impl!(premul_f32_copy_impl_neon, premul_f32_copy_row_neon);
+    #[cfg(feature = "experimental")]
     neon_copy_impl!(unpremul_f32_copy_impl_neon, unpremul_f32_copy_row_neon);
+    #[cfg(feature = "experimental")]
     neon_inplace_impl!(premul_f32_impl_neon, premul_f32_row_neon);
+    #[cfg(feature = "experimental")]
     neon_inplace_impl!(unpremul_f32_impl_neon, unpremul_f32_row_neon);
 
     // -----------------------------------------------------------------------
@@ -1040,36 +1063,42 @@ mod experimental {
         2,
         1
     );
+    #[cfg(feature = "experimental")]
     neon_copy_strided!(
         convert_u8_to_f32_strided_neon,
         convert_u8_to_f32_row_neon,
         1,
         4
     );
+    #[cfg(feature = "experimental")]
     neon_copy_strided!(
         convert_f32_to_u8_strided_neon,
         convert_f32_to_u8_row_neon,
         4,
         1
     );
+    #[cfg(feature = "experimental")]
     neon_copy_strided!(
         convert_u16_to_f32_strided_neon,
         convert_u16_to_f32_row_neon,
         2,
         4
     );
+    #[cfg(feature = "experimental")]
     neon_copy_strided!(
         convert_f32_to_u16_strided_neon,
         convert_f32_to_u16_row_neon,
         4,
         2
     );
+    #[cfg(feature = "experimental")]
     neon_copy_strided!(
         premul_f32_copy_strided_neon,
         premul_f32_copy_row_neon,
         16,
         16
     );
+    #[cfg(feature = "experimental")]
     neon_copy_strided!(
         unpremul_f32_copy_strided_neon,
         unpremul_f32_copy_row_neon,
@@ -1077,6 +1106,7 @@ mod experimental {
         16
     );
 
+    #[cfg(feature = "experimental")]
     #[arcane]
     pub(in crate::bytes) fn premul_f32_strided_neon(
         t: NeonToken,
@@ -1088,6 +1118,7 @@ mod experimental {
         strided_inplace!(premul_f32_row_neon, t, buf, w, h, stride, 16);
     }
 
+    #[cfg(feature = "experimental")]
     #[arcane]
     pub(in crate::bytes) fn unpremul_f32_strided_neon(
         t: NeonToken,
@@ -1100,5 +1131,4 @@ mod experimental {
     }
 }
 
-#[cfg(feature = "experimental")]
-pub(super) use experimental::*;
+pub(super) use sample_ops::*;

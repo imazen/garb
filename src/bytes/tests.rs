@@ -442,6 +442,27 @@ fn permutation_tight_strides_preserve_trailing_bytes() {
 }
 
 #[test]
+fn integer_sample_operations_are_available_in_every_build() {
+    let mut rgb = [0; 3];
+    gray_to_rgb(&[73], &mut rgb).unwrap();
+    assert_eq!(rgb, [73, 73, 73]);
+
+    let mut luma = [0];
+    rgb_to_gray_bt709(&[255, 0, 0], &mut luma).unwrap();
+    assert_eq!(luma, [54]);
+
+    let mut wide = [0; 2];
+    convert_u8_to_u16(&[128], &mut wide).unwrap();
+    assert_eq!(u16::from_ne_bytes(wide), 32896);
+    convert_u16_to_u8(&wide, &mut luma).unwrap();
+    assert_eq!(luma, [128]);
+
+    let mut rgba = [200, 100, 50, 128];
+    premultiply_alpha_rgba_u8(&mut rgba).unwrap();
+    assert_eq!(rgba, [100, 50, 25, 128]);
+}
+
+#[test]
 fn permutation_strided_fill_alpha() {
     let report = for_each_token_permutation(policy(), |perm| {
         let w = 8;
