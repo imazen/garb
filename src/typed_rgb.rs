@@ -375,31 +375,53 @@ mod sample_ops {
     // -----------------------------------------------------------------------
 
     macro_rules! luma_typed {
-    ($matrix:ident, $doc_matrix:expr) => {
-        paste::paste! {
+        (
+            $doc_matrix:literal;
+            $rgb_buf:ident, $rgb:ident;
+            $bgr_buf:ident, $bgr:ident;
+            $rgba_buf:ident, $rgba:ident;
+            $bgra_buf:ident, $bgra:ident;
+        ) => {
             #[doc = concat!("RGB → Gray using ", $doc_matrix, " luma weights.")]
-            pub fn [<rgb_to_gray_ $matrix _buf>](src: &[Rgb<u8>], dst: &mut [Gray<u8>]) -> Result<(), SizeError> {
-                crate::bytes::[<rgb_to_gray_ $matrix>](bytemuck::cast_slice(src), bytemuck::cast_slice_mut(dst))
+            pub fn $rgb_buf(src: &[Rgb<u8>], dst: &mut [Gray<u8>]) -> Result<(), SizeError> {
+                crate::bytes::$rgb(bytemuck::cast_slice(src), bytemuck::cast_slice_mut(dst))
             }
             #[doc = concat!("BGR → Gray using ", $doc_matrix, " luma weights.")]
-            pub fn [<bgr_to_gray_ $matrix _buf>](src: &[Bgr<u8>], dst: &mut [Gray<u8>]) -> Result<(), SizeError> {
-                crate::bytes::[<bgr_to_gray_ $matrix>](bytemuck::cast_slice(src), bytemuck::cast_slice_mut(dst))
+            pub fn $bgr_buf(src: &[Bgr<u8>], dst: &mut [Gray<u8>]) -> Result<(), SizeError> {
+                crate::bytes::$bgr(bytemuck::cast_slice(src), bytemuck::cast_slice_mut(dst))
             }
             #[doc = concat!("RGBA → Gray using ", $doc_matrix, " luma weights.")]
-            pub fn [<rgba_to_gray_ $matrix _buf>](src: &[Rgba<u8>], dst: &mut [Gray<u8>]) -> Result<(), SizeError> {
-                crate::bytes::[<rgba_to_gray_ $matrix>](bytemuck::cast_slice(src), bytemuck::cast_slice_mut(dst))
+            pub fn $rgba_buf(src: &[Rgba<u8>], dst: &mut [Gray<u8>]) -> Result<(), SizeError> {
+                crate::bytes::$rgba(bytemuck::cast_slice(src), bytemuck::cast_slice_mut(dst))
             }
             #[doc = concat!("BGRA → Gray using ", $doc_matrix, " luma weights.")]
-            pub fn [<bgra_to_gray_ $matrix _buf>](src: &[Bgra<u8>], dst: &mut [Gray<u8>]) -> Result<(), SizeError> {
-                crate::bytes::[<bgra_to_gray_ $matrix>](bytemuck::cast_slice(src), bytemuck::cast_slice_mut(dst))
+            pub fn $bgra_buf(src: &[Bgra<u8>], dst: &mut [Gray<u8>]) -> Result<(), SizeError> {
+                crate::bytes::$bgra(bytemuck::cast_slice(src), bytemuck::cast_slice_mut(dst))
             }
-        }
-    };
-}
+        };
+    }
 
-    luma_typed!(bt709, "BT.709");
-    luma_typed!(bt601, "BT.601");
-    luma_typed!(bt2020, "BT.2020");
+    luma_typed!(
+        "BT.709";
+        rgb_to_gray_bt709_buf, rgb_to_gray_bt709;
+        bgr_to_gray_bt709_buf, bgr_to_gray_bt709;
+        rgba_to_gray_bt709_buf, rgba_to_gray_bt709;
+        bgra_to_gray_bt709_buf, bgra_to_gray_bt709;
+    );
+    luma_typed!(
+        "BT.601";
+        rgb_to_gray_bt601_buf, rgb_to_gray_bt601;
+        bgr_to_gray_bt601_buf, bgr_to_gray_bt601;
+        rgba_to_gray_bt601_buf, rgba_to_gray_bt601;
+        bgra_to_gray_bt601_buf, bgra_to_gray_bt601;
+    );
+    luma_typed!(
+        "BT.2020";
+        rgb_to_gray_bt2020_buf, rgb_to_gray_bt2020;
+        bgr_to_gray_bt2020_buf, bgr_to_gray_bt2020;
+        rgba_to_gray_bt2020_buf, rgba_to_gray_bt2020;
+        bgra_to_gray_bt2020_buf, bgra_to_gray_bt2020;
+    );
 
     /// Default alias: RGB → Gray uses BT.709.
     #[inline(always)]

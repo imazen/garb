@@ -1286,55 +1286,145 @@ mod sample_ops {
     }
 
     macro_rules! luma_v3_wrappers {
-        ($matrix:ident, $r:expr, $g:expr, $b:expr) => {
-            paste::paste! {
-                #[arcane]
-                pub(in crate::bytes) fn [<rgb_to_gray_ $matrix _impl_v3>](t: X64V3Token, s: &[u8], d: &mut [u8]) {
-                    luma_3bpp_row_v3(t, s, d, $r, $g, $b);
-                }
-                #[arcane]
-                pub(in crate::bytes) fn [<bgr_to_gray_ $matrix _impl_v3>](t: X64V3Token, s: &[u8], d: &mut [u8]) {
-                    luma_3bpp_row_v3(t, s, d, $b, $g, $r);
-                }
-                #[arcane]
-                pub(in crate::bytes) fn [<rgba_to_gray_ $matrix _impl_v3>](t: X64V3Token, s: &[u8], d: &mut [u8]) {
-                    luma_4bpp_row_v3(t, s, d, $r, $g, $b);
-                }
-                #[arcane]
-                pub(in crate::bytes) fn [<bgra_to_gray_ $matrix _impl_v3>](t: X64V3Token, s: &[u8], d: &mut [u8]) {
-                    luma_4bpp_row_v3(t, s, d, $b, $g, $r);
-                }
-                #[arcane]
-                pub(in crate::bytes) fn [<rgb_to_gray_ $matrix _strided_v3>](
-                    t: X64V3Token, src: &[u8], dst: &mut [u8], w: usize, h: usize, ss: usize, ds: usize,
-                ) {
-                    strided_copy!(|tok, sr, dr| luma_3bpp_row_v3(tok, sr, dr, $r, $g, $b), t, src, dst, w, h, ss, ds, 3, 1);
-                }
-                #[arcane]
-                pub(in crate::bytes) fn [<bgr_to_gray_ $matrix _strided_v3>](
-                    t: X64V3Token, src: &[u8], dst: &mut [u8], w: usize, h: usize, ss: usize, ds: usize,
-                ) {
-                    strided_copy!(|tok, sr, dr| luma_3bpp_row_v3(tok, sr, dr, $b, $g, $r), t, src, dst, w, h, ss, ds, 3, 1);
-                }
-                #[arcane]
-                pub(in crate::bytes) fn [<rgba_to_gray_ $matrix _strided_v3>](
-                    t: X64V3Token, src: &[u8], dst: &mut [u8], w: usize, h: usize, ss: usize, ds: usize,
-                ) {
-                    strided_copy!(|tok, sr, dr| luma_4bpp_row_v3(tok, sr, dr, $r, $g, $b), t, src, dst, w, h, ss, ds, 4, 1);
-                }
-                #[arcane]
-                pub(in crate::bytes) fn [<bgra_to_gray_ $matrix _strided_v3>](
-                    t: X64V3Token, src: &[u8], dst: &mut [u8], w: usize, h: usize, ss: usize, ds: usize,
-                ) {
-                    strided_copy!(|tok, sr, dr| luma_4bpp_row_v3(tok, sr, dr, $b, $g, $r), t, src, dst, w, h, ss, ds, 4, 1);
-                }
+        (
+            $r:expr, $g:expr, $b:expr;
+            $rgb_impl:ident, $rgb_strided:ident;
+            $bgr_impl:ident, $bgr_strided:ident;
+            $rgba_impl:ident, $rgba_strided:ident;
+            $bgra_impl:ident, $bgra_strided:ident;
+        ) => {
+            #[arcane]
+            pub(in crate::bytes) fn $rgb_impl(t: X64V3Token, s: &[u8], d: &mut [u8]) {
+                luma_3bpp_row_v3(t, s, d, $r, $g, $b);
+            }
+            #[arcane]
+            pub(in crate::bytes) fn $bgr_impl(t: X64V3Token, s: &[u8], d: &mut [u8]) {
+                luma_3bpp_row_v3(t, s, d, $b, $g, $r);
+            }
+            #[arcane]
+            pub(in crate::bytes) fn $rgba_impl(t: X64V3Token, s: &[u8], d: &mut [u8]) {
+                luma_4bpp_row_v3(t, s, d, $r, $g, $b);
+            }
+            #[arcane]
+            pub(in crate::bytes) fn $bgra_impl(t: X64V3Token, s: &[u8], d: &mut [u8]) {
+                luma_4bpp_row_v3(t, s, d, $b, $g, $r);
+            }
+            #[arcane]
+            pub(in crate::bytes) fn $rgb_strided(
+                t: X64V3Token,
+                src: &[u8],
+                dst: &mut [u8],
+                w: usize,
+                h: usize,
+                ss: usize,
+                ds: usize,
+            ) {
+                strided_copy!(
+                    |tok, sr, dr| luma_3bpp_row_v3(tok, sr, dr, $r, $g, $b),
+                    t,
+                    src,
+                    dst,
+                    w,
+                    h,
+                    ss,
+                    ds,
+                    3,
+                    1
+                );
+            }
+            #[arcane]
+            pub(in crate::bytes) fn $bgr_strided(
+                t: X64V3Token,
+                src: &[u8],
+                dst: &mut [u8],
+                w: usize,
+                h: usize,
+                ss: usize,
+                ds: usize,
+            ) {
+                strided_copy!(
+                    |tok, sr, dr| luma_3bpp_row_v3(tok, sr, dr, $b, $g, $r),
+                    t,
+                    src,
+                    dst,
+                    w,
+                    h,
+                    ss,
+                    ds,
+                    3,
+                    1
+                );
+            }
+            #[arcane]
+            pub(in crate::bytes) fn $rgba_strided(
+                t: X64V3Token,
+                src: &[u8],
+                dst: &mut [u8],
+                w: usize,
+                h: usize,
+                ss: usize,
+                ds: usize,
+            ) {
+                strided_copy!(
+                    |tok, sr, dr| luma_4bpp_row_v3(tok, sr, dr, $r, $g, $b),
+                    t,
+                    src,
+                    dst,
+                    w,
+                    h,
+                    ss,
+                    ds,
+                    4,
+                    1
+                );
+            }
+            #[arcane]
+            pub(in crate::bytes) fn $bgra_strided(
+                t: X64V3Token,
+                src: &[u8],
+                dst: &mut [u8],
+                w: usize,
+                h: usize,
+                ss: usize,
+                ds: usize,
+            ) {
+                strided_copy!(
+                    |tok, sr, dr| luma_4bpp_row_v3(tok, sr, dr, $b, $g, $r),
+                    t,
+                    src,
+                    dst,
+                    w,
+                    h,
+                    ss,
+                    ds,
+                    4,
+                    1
+                );
             }
         };
     }
 
-    luma_v3_wrappers!(bt709, 54, 183, 19);
-    luma_v3_wrappers!(bt601, 77, 150, 29);
-    luma_v3_wrappers!(bt2020, 67, 174, 15);
+    luma_v3_wrappers!(
+        54, 183, 19;
+        rgb_to_gray_bt709_impl_v3, rgb_to_gray_bt709_strided_v3;
+        bgr_to_gray_bt709_impl_v3, bgr_to_gray_bt709_strided_v3;
+        rgba_to_gray_bt709_impl_v3, rgba_to_gray_bt709_strided_v3;
+        bgra_to_gray_bt709_impl_v3, bgra_to_gray_bt709_strided_v3;
+    );
+    luma_v3_wrappers!(
+        77, 150, 29;
+        rgb_to_gray_bt601_impl_v3, rgb_to_gray_bt601_strided_v3;
+        bgr_to_gray_bt601_impl_v3, bgr_to_gray_bt601_strided_v3;
+        rgba_to_gray_bt601_impl_v3, rgba_to_gray_bt601_strided_v3;
+        bgra_to_gray_bt601_impl_v3, bgra_to_gray_bt601_strided_v3;
+    );
+    luma_v3_wrappers!(
+        67, 174, 15;
+        rgb_to_gray_bt2020_impl_v3, rgb_to_gray_bt2020_strided_v3;
+        bgr_to_gray_bt2020_impl_v3, bgr_to_gray_bt2020_strided_v3;
+        rgba_to_gray_bt2020_impl_v3, rgba_to_gray_bt2020_strided_v3;
+        bgra_to_gray_bt2020_impl_v3, bgra_to_gray_bt2020_strided_v3;
+    );
 
     // Depth conversion arcane contiguous wrappers
     #[arcane]

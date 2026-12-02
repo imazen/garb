@@ -947,38 +947,116 @@ mod sample_ops {
     }
 
     macro_rules! luma_scalar_all {
-        ($matrix:ident, $r:expr, $g:expr, $b:expr) => {
-            paste::paste! {
-                // Row impls
-                pub(in crate::bytes) fn [<rgb_to_gray_ $matrix _row_scalar>](_t: ScalarToken, s: &[u8], d: &mut [u8]) { luma_3bpp_row(s, d, $r, $g, $b); }
-                pub(in crate::bytes) fn [<bgr_to_gray_ $matrix _row_scalar>](_t: ScalarToken, s: &[u8], d: &mut [u8]) { luma_3bpp_row(s, d, $b, $g, $r); }
-                pub(in crate::bytes) fn [<rgba_to_gray_ $matrix _row_scalar>](_t: ScalarToken, s: &[u8], d: &mut [u8]) { luma_4bpp_row(s, d, $r, $g, $b); }
-                pub(in crate::bytes) fn [<bgra_to_gray_ $matrix _row_scalar>](_t: ScalarToken, s: &[u8], d: &mut [u8]) { luma_4bpp_row(s, d, $b, $g, $r); }
-                // Contiguous wrappers
-                pub(in crate::bytes) fn [<rgb_to_gray_ $matrix _impl_scalar>](t: ScalarToken, s: &[u8], d: &mut [u8]) { [<rgb_to_gray_ $matrix _row_scalar>](t, s, d); }
-                pub(in crate::bytes) fn [<bgr_to_gray_ $matrix _impl_scalar>](t: ScalarToken, s: &[u8], d: &mut [u8]) { [<bgr_to_gray_ $matrix _row_scalar>](t, s, d); }
-                pub(in crate::bytes) fn [<rgba_to_gray_ $matrix _impl_scalar>](t: ScalarToken, s: &[u8], d: &mut [u8]) { [<rgba_to_gray_ $matrix _row_scalar>](t, s, d); }
-                pub(in crate::bytes) fn [<bgra_to_gray_ $matrix _impl_scalar>](t: ScalarToken, s: &[u8], d: &mut [u8]) { [<bgra_to_gray_ $matrix _row_scalar>](t, s, d); }
-                // Strided wrappers
-                pub(in crate::bytes) fn [<rgb_to_gray_ $matrix _strided_scalar>](t: ScalarToken, src: &[u8], dst: &mut [u8], w: usize, h: usize, ss: usize, ds: usize) {
-                    for y in 0..h { [<rgb_to_gray_ $matrix _row_scalar>](t, &src[y * ss..][..w * 3], &mut dst[y * ds..][..w]); }
+        (
+            $r:expr, $g:expr, $b:expr;
+            $rgb_row:ident, $rgb_impl:ident, $rgb_strided:ident;
+            $bgr_row:ident, $bgr_impl:ident, $bgr_strided:ident;
+            $rgba_row:ident, $rgba_impl:ident, $rgba_strided:ident;
+            $bgra_row:ident, $bgra_impl:ident, $bgra_strided:ident;
+        ) => {
+            // Row impls
+            pub(in crate::bytes) fn $rgb_row(_t: ScalarToken, s: &[u8], d: &mut [u8]) {
+                luma_3bpp_row(s, d, $r, $g, $b);
+            }
+            pub(in crate::bytes) fn $bgr_row(_t: ScalarToken, s: &[u8], d: &mut [u8]) {
+                luma_3bpp_row(s, d, $b, $g, $r);
+            }
+            pub(in crate::bytes) fn $rgba_row(_t: ScalarToken, s: &[u8], d: &mut [u8]) {
+                luma_4bpp_row(s, d, $r, $g, $b);
+            }
+            pub(in crate::bytes) fn $bgra_row(_t: ScalarToken, s: &[u8], d: &mut [u8]) {
+                luma_4bpp_row(s, d, $b, $g, $r);
+            }
+            // Contiguous wrappers
+            pub(in crate::bytes) fn $rgb_impl(t: ScalarToken, s: &[u8], d: &mut [u8]) {
+                $rgb_row(t, s, d);
+            }
+            pub(in crate::bytes) fn $bgr_impl(t: ScalarToken, s: &[u8], d: &mut [u8]) {
+                $bgr_row(t, s, d);
+            }
+            pub(in crate::bytes) fn $rgba_impl(t: ScalarToken, s: &[u8], d: &mut [u8]) {
+                $rgba_row(t, s, d);
+            }
+            pub(in crate::bytes) fn $bgra_impl(t: ScalarToken, s: &[u8], d: &mut [u8]) {
+                $bgra_row(t, s, d);
+            }
+            // Strided wrappers
+            pub(in crate::bytes) fn $rgb_strided(
+                t: ScalarToken,
+                src: &[u8],
+                dst: &mut [u8],
+                w: usize,
+                h: usize,
+                ss: usize,
+                ds: usize,
+            ) {
+                for y in 0..h {
+                    $rgb_row(t, &src[y * ss..][..w * 3], &mut dst[y * ds..][..w]);
                 }
-                pub(in crate::bytes) fn [<bgr_to_gray_ $matrix _strided_scalar>](t: ScalarToken, src: &[u8], dst: &mut [u8], w: usize, h: usize, ss: usize, ds: usize) {
-                    for y in 0..h { [<bgr_to_gray_ $matrix _row_scalar>](t, &src[y * ss..][..w * 3], &mut dst[y * ds..][..w]); }
+            }
+            pub(in crate::bytes) fn $bgr_strided(
+                t: ScalarToken,
+                src: &[u8],
+                dst: &mut [u8],
+                w: usize,
+                h: usize,
+                ss: usize,
+                ds: usize,
+            ) {
+                for y in 0..h {
+                    $bgr_row(t, &src[y * ss..][..w * 3], &mut dst[y * ds..][..w]);
                 }
-                pub(in crate::bytes) fn [<rgba_to_gray_ $matrix _strided_scalar>](t: ScalarToken, src: &[u8], dst: &mut [u8], w: usize, h: usize, ss: usize, ds: usize) {
-                    for y in 0..h { [<rgba_to_gray_ $matrix _row_scalar>](t, &src[y * ss..][..w * 4], &mut dst[y * ds..][..w]); }
+            }
+            pub(in crate::bytes) fn $rgba_strided(
+                t: ScalarToken,
+                src: &[u8],
+                dst: &mut [u8],
+                w: usize,
+                h: usize,
+                ss: usize,
+                ds: usize,
+            ) {
+                for y in 0..h {
+                    $rgba_row(t, &src[y * ss..][..w * 4], &mut dst[y * ds..][..w]);
                 }
-                pub(in crate::bytes) fn [<bgra_to_gray_ $matrix _strided_scalar>](t: ScalarToken, src: &[u8], dst: &mut [u8], w: usize, h: usize, ss: usize, ds: usize) {
-                    for y in 0..h { [<bgra_to_gray_ $matrix _row_scalar>](t, &src[y * ss..][..w * 4], &mut dst[y * ds..][..w]); }
+            }
+            pub(in crate::bytes) fn $bgra_strided(
+                t: ScalarToken,
+                src: &[u8],
+                dst: &mut [u8],
+                w: usize,
+                h: usize,
+                ss: usize,
+                ds: usize,
+            ) {
+                for y in 0..h {
+                    $bgra_row(t, &src[y * ss..][..w * 4], &mut dst[y * ds..][..w]);
                 }
             }
         };
     }
 
-    luma_scalar_all!(bt709, 54, 183, 19);
-    luma_scalar_all!(bt601, 77, 150, 29);
-    luma_scalar_all!(bt2020, 67, 174, 15);
+    luma_scalar_all!(
+        54, 183, 19;
+        rgb_to_gray_bt709_row_scalar, rgb_to_gray_bt709_impl_scalar, rgb_to_gray_bt709_strided_scalar;
+        bgr_to_gray_bt709_row_scalar, bgr_to_gray_bt709_impl_scalar, bgr_to_gray_bt709_strided_scalar;
+        rgba_to_gray_bt709_row_scalar, rgba_to_gray_bt709_impl_scalar, rgba_to_gray_bt709_strided_scalar;
+        bgra_to_gray_bt709_row_scalar, bgra_to_gray_bt709_impl_scalar, bgra_to_gray_bt709_strided_scalar;
+    );
+    luma_scalar_all!(
+        77, 150, 29;
+        rgb_to_gray_bt601_row_scalar, rgb_to_gray_bt601_impl_scalar, rgb_to_gray_bt601_strided_scalar;
+        bgr_to_gray_bt601_row_scalar, bgr_to_gray_bt601_impl_scalar, bgr_to_gray_bt601_strided_scalar;
+        rgba_to_gray_bt601_row_scalar, rgba_to_gray_bt601_impl_scalar, rgba_to_gray_bt601_strided_scalar;
+        bgra_to_gray_bt601_row_scalar, bgra_to_gray_bt601_impl_scalar, bgra_to_gray_bt601_strided_scalar;
+    );
+    luma_scalar_all!(
+        67, 174, 15;
+        rgb_to_gray_bt2020_row_scalar, rgb_to_gray_bt2020_impl_scalar, rgb_to_gray_bt2020_strided_scalar;
+        bgr_to_gray_bt2020_row_scalar, bgr_to_gray_bt2020_impl_scalar, bgr_to_gray_bt2020_strided_scalar;
+        rgba_to_gray_bt2020_row_scalar, rgba_to_gray_bt2020_impl_scalar, rgba_to_gray_bt2020_strided_scalar;
+        bgra_to_gray_bt2020_row_scalar, bgra_to_gray_bt2020_impl_scalar, bgra_to_gray_bt2020_strided_scalar;
+    );
 
     // -----------------------------------------------------------------------
     // u8 alpha premultiplication (RGBA, alpha-last)

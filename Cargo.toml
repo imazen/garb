@@ -29,7 +29,6 @@ exclude = [
 [dependencies]
 archmage = { version = "0.9.33", default-features = false, features = ["macros"] }
 bytemuck = { version = "1.25.2", default-features = false, optional = true }
-paste = { package = "pastey", version = "0.2.3" }
 rgb = { version = "0.8.53", features = ["bytemuck"], optional = true }
 imgref = { version = "1.12.3", optional = true }
 
