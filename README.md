@@ -43,8 +43,9 @@ Packed RGB565, RGBA4444, and RGBA1010102 use `experimental`. The `rgb` and
 ## Upgrading from 0.2.9
 
 Garb 0.3 removes f32 depth and alpha operations and `garb::deinterleave`.
-Use `zenpixels-convert` for float pixel conversion and `zenpixels::plane`
-for strided planar buffers.
+Use `zenpixels-convert` for float pixel conversion. Code that still calls
+`garb::deinterleave` can stay on Garb 0.2. Zenpixels 0.5 introduces
+`zenpixels::plane` types for strided planar buffers.
 
 ## License
 
