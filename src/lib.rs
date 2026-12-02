@@ -5,7 +5,7 @@
 //! You can't show up to a function in the wrong style. Swap your BGR for your RGB, your ARGB for your RGBA, and tie up loose
 //! ends like that unreliable alpha BGRX.
 //!
-//! SIMD-optimized pixel format conversions for row-level and whole-image
+//! SIMD-optimized integer pixel format conversions for row-level and whole-image
 //! operations. Supports x86-64 AVX2, ARM NEON, and WASM SIMD128 with
 //! automatic fallback to scalar code.
 //!
@@ -46,8 +46,7 @@
 //! ## Feature flags
 //!
 //! - **`std`** — Enables `std` on dependencies (e.g. `archmage`).
-//! - **`experimental`** — Packed integer formats and legacy float operations.
-//!   The float operations are deprecated for removal in 0.3.0.
+//! - **`experimental`** — Packed RGB565, RGBA4444, and RGBA1010102 conversions.
 //! - **`rgb`** — Type-safe conversions using [`rgb`](https://docs.rs/rgb).
 //! - **`imgref`** — Multi-row conversions using [`imgref`](https://docs.rs/imgref).
 //!
@@ -62,13 +61,6 @@
 extern crate alloc;
 
 pub mod bytes;
-
-#[cfg(feature = "experimental")]
-#[deprecated(
-    since = "0.2.9",
-    note = "deinterleave will be removed in garb 0.3.0; use zenpixels-convert"
-)]
-pub mod deinterleave;
 
 #[cfg(feature = "rgb")]
 pub mod typed_rgb;

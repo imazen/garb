@@ -11,7 +11,7 @@ WASM SIMD128 when available, with a scalar fallback.
 
 ```toml
 [dependencies]
-garb = "0.2.9"
+garb = "0.3.0"
 ```
 
 ```rust
@@ -42,9 +42,11 @@ The integer byte API works with `default-features = false` in `no_std` builds.
 Packed RGB565, RGBA4444, and RGBA1010102 use `experimental`. The `rgb` and
 `imgref` features provide typed wrappers.
 
-Version 0.2.9 deprecates f32 depth and alpha operations and the
-`deinterleave` module ahead of their planned removal in 0.3.0. See the
-changelog for migration paths.
+## Upgrading from 0.2.9
+
+Garb 0.3 removes f32 depth and alpha operations and `garb::deinterleave`.
+Use `zenpixels-convert` for float pixel conversion and `zenpixels::plane`
+for strided planar buffers.
 
 ## License
 

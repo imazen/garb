@@ -51,5 +51,4 @@ rgb_to_bgra_strided(&src, &mut dst, width, height, src_stride, dst_stride)?;
 - Enable `experimental` for RGB565, RGBA4444, or RGBA1010102 packing. Enable
   `rgb` or `imgref` for the respective typed wrappers.
 - Use `linear-srgb` for transfer curves or `zenpixels-convert` for color-managed
-  conversion. In 0.2.9, the f32 depth and alpha operations and the
-  `garb::deinterleave` module are deprecated for removal in 0.3.0.
+  and float pixel conversion. Use `zenpixels::plane` for strided planar buffers.

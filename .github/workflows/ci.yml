@@ -94,7 +94,7 @@ jobs:
         env:
           RUSTFLAGS: "-C target-feature=+simd128"
 
-      - name: Test WASM float and RGB kernels (simd128)
+      - name: Test WASM packed integer formats (simd128)
         run: cargo test --target wasm32-wasip1 --no-default-features --features experimental --lib -- --test-threads=1
         env:
           RUSTFLAGS: "-C target-feature=+simd128"
@@ -112,7 +112,7 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy -- -D warnings
       - run: cargo clippy --no-default-features -- -D warnings
-      - run: cargo clippy --all-features -- -D warnings -A deprecated
+      - run: cargo clippy --all-features -- -D warnings
       - name: Doc build (warnings as errors)
         run: cargo doc --all-features --no-deps
         env:

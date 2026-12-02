@@ -1,5 +1,4 @@
 //! Compare retained format policies with exact decimal ratios.
-#![allow(deprecated)]
 
 fn main() {
     for (name, reference, denominator) in [

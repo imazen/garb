@@ -1,10 +1,10 @@
 [package]
 name = "garb"
-version = "0.2.9"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.89"
 authors = ["Lilith River <lilith@imazen.io>"]
-description = "Dress your pixels for the occasion — SIMD-optimized pixel format conversions"
+description = "Dress your pixels for the occasion — SIMD-optimized integer pixel format conversions"
 license = "MIT OR Apache-2.0"
 keywords = ["pixel", "swizzle", "bgra", "rgba", "simd"]
 categories = ["graphics", "multimedia::images", "no-std"]
@@ -28,7 +28,6 @@ exclude = [
 
 [dependencies]
 archmage = { version = "0.9.33", default-features = false, features = ["macros"] }
-magetypes = { version = "0.9.33", default-features = false, optional = true }
 bytemuck = { version = "1.25.2", default-features = false, optional = true }
 paste = { package = "pastey", version = "0.2.3" }
 rgb = { version = "0.8.53", features = ["bytemuck"], optional = true }
@@ -45,15 +44,10 @@ zenbench = "0.1.11"
 name = "swizzle"
 harness = false
 
-[[bench]]
-name = "deinterleave"
-harness = false
-required-features = ["experimental"]
-
 [features]
 default = ["std"]
-std = ["archmage/std", "magetypes?/std"]
-experimental = ["dep:magetypes", "dep:bytemuck"]
+std = ["archmage/std"]
+experimental = []
 rgb = ["dep:rgb", "dep:bytemuck"]
 imgref = ["dep:imgref", "rgb", "bytemuck/extern_crate_alloc"]
 
@@ -63,7 +57,6 @@ harness = false
 
 [[example]]
 name = "precision_policies"
-required-features = ["experimental"]
 
 [[example]]
 name = "downstream_codegen"

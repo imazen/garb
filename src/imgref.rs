@@ -269,7 +269,7 @@ pub fn convert_rgba_to_bgr(
 }
 
 // ===========================================================================
-// Experimental
+// Gray layout and weighted luma
 // ===========================================================================
 
 mod sample_ops {
@@ -434,46 +434,6 @@ mod sample_ops {
     ) -> Result<(), SizeError> {
         convert_rgba_to_gray_bt709(src, dst)
     }
-
-    // -----------------------------------------------------------------------
-    // f32 alpha premultiplication (not a type conversion)
-    // -----------------------------------------------------------------------
-
-    /// Premultiply alpha for an `Rgba<f32>` image in-place.
-    ///
-    /// Empty rows (width == 0) are skipped without panicking.
-    #[deprecated(
-        since = "0.2.9",
-        note = "scheduled for removal in garb 0.3.0; use zenpixels-convert"
-    )]
-    #[cfg(feature = "experimental")]
-    pub fn premultiply_rgba_f32(mut img: ImgRefMut<'_, Rgba<f32>>) {
-        for row in img.rows_mut() {
-            let bytes: &mut [u8] = bytemuck::cast_slice_mut(row);
-            if bytes.is_empty() {
-                continue;
-            }
-            crate::bytes::premultiply_alpha_f32(bytes).expect("row is always valid");
-        }
-    }
-
-    /// Unpremultiply alpha for an `Rgba<f32>` image in-place.
-    ///
-    /// Empty rows (width == 0) are skipped without panicking.
-    #[deprecated(
-        since = "0.2.9",
-        note = "scheduled for removal in garb 0.3.0; use zenpixels-convert"
-    )]
-    #[cfg(feature = "experimental")]
-    pub fn unpremultiply_rgba_f32(mut img: ImgRefMut<'_, Rgba<f32>>) {
-        for row in img.rows_mut() {
-            let bytes: &mut [u8] = bytemuck::cast_slice_mut(row);
-            if bytes.is_empty() {
-                continue;
-            }
-            crate::bytes::unpremultiply_alpha_f32(bytes).expect("row is always valid");
-        }
-    }
 }
 pub use sample_ops::*;
 
@@ -590,16 +550,6 @@ mod tests {
         assert_eq!(bgra.width(), 1);
         assert_eq!(bgra.height(), 0);
         assert!(bgra.buf().is_empty());
-    }
-
-    #[cfg(feature = "experimental")]
-    #[test]
-    fn test_premultiply_rgba_f32_zero_height_no_panic() {
-        // Same regression check on the experimental f32 premultiply path.
-        let mut img: ImgVec<Rgba<f32>> = ImgVec::new(vec![], 1, 0);
-        super::premultiply_rgba_f32(img.as_mut());
-        super::unpremultiply_rgba_f32(img.as_mut());
-        assert_eq!(img.height(), 0);
     }
 
     #[allow(deprecated)]

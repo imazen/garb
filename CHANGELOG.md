@@ -1,5 +1,23 @@
 # Changelog
 
+## [Unreleased] - 0.3.0
+
+### Removed
+
+- Removed f32 pixel operations. This includes the byte depth and alpha
+  converters, their aliases and strided variants, the `Rgba<f32>` alpha
+  helpers in `typed_rgb` and `imgref`, and the `deinterleave` module with
+  its array chunk hooks. Use `zenpixels-convert` for float pixel
+  conversion and `zenpixels::plane` for strided planar buffers.
+
+### Changed
+
+- `experimental` enables RGB565, RGBA4444, and RGBA1010102. The packed
+  operations stay available under this feature and their deprecation
+  notices have been removed.
+- Removed the `magetypes` dependency. Only the `rgb` and `imgref` features
+  bring in `bytemuck` as a library dependency.
+
 ## [0.2.9] - 2026-12-01
 
 ### Deprecated
