@@ -1,5 +1,7 @@
 # Changelog
 
+[![commits since latest release](https://img.shields.io/github/commits-since/imazen/garb/latest?style=flat-square)](https://github.com/imazen/garb/releases)
+
 ## [0.3.0] - 2026-12-02
 
 ### Removed
