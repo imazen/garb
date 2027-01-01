@@ -13,7 +13,7 @@ use super::swap_br_pixel;
 // over the fallback call on the hot AVX2 path (+0.3–0.4 ns per call).
 //
 // Byte positions are compile-time `const` generics so LLVM still auto-vectorizes
-// these loops with baseline SSE2 on non-AVX2 x86-64 CPUs (~1 KiB total .text
+// these loops with baseline SSE2 on non-AVX2 x86-64 CPUs (~2 KiB total .text
 // vs runtime-indexed scalar loops that run 4–7x slower without AVX2).
 
 #[cfg(target_arch = "x86_64")]
