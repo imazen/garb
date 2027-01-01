@@ -65,9 +65,164 @@ mod avx2;
 #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
 use avx2::*;
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 mod neon;
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+use neon::*;
+
+/// On big-endian AArch64 (`aarch64_be`), NEON cross-width `vreinterpretq_*` and
+/// little-endian lane masks assume little-endian byte order. Forward `incant!`'s
+/// `neon` tier to the endian-neutral scalar implementations.
+#[cfg(all(target_arch = "aarch64", target_endian = "big"))]
+mod neon {
+    use super::scalar::*;
+    use archmage::prelude::*;
+
+    macro_rules! be_inplace {
+        ($impl_neon:ident, $strided_neon:ident, $impl_scalar:ident, $strided_scalar:ident) => {
+            #[inline(always)]
+            pub(super) fn $impl_neon(_t: NeonToken, b: &mut [u8]) {
+                $impl_scalar(ScalarToken::summon().unwrap(), b);
+            }
+            #[inline(always)]
+            pub(super) fn $strided_neon(
+                _t: NeonToken,
+                buf: &mut [u8],
+                w: usize,
+                h: usize,
+                stride: usize,
+            ) {
+                $strided_scalar(ScalarToken::summon().unwrap(), buf, w, h, stride);
+            }
+        };
+    }
+
+    macro_rules! be_copy {
+        ($impl_neon:ident, $strided_neon:ident, $impl_scalar:ident, $strided_scalar:ident) => {
+            #[inline(always)]
+            pub(super) fn $impl_neon(_t: NeonToken, s: &[u8], d: &mut [u8]) {
+                $impl_scalar(ScalarToken::summon().unwrap(), s, d);
+            }
+            #[inline(always)]
+            pub(super) fn $strided_neon(
+                _t: NeonToken,
+                src: &[u8],
+                dst: &mut [u8],
+                w: usize,
+                h: usize,
+                ss: usize,
+                ds: usize,
+            ) {
+                $strided_scalar(ScalarToken::summon().unwrap(), src, dst, w, h, ss, ds);
+            }
+        };
+    }
+
+    be_inplace!(
+        swap_br_impl_neon,
+        swap_br_strided_neon,
+        swap_br_impl_scalar,
+        swap_br_strided_scalar
+    );
+    be_inplace!(
+        fill_alpha_impl_neon,
+        fill_alpha_strided_neon,
+        fill_alpha_impl_scalar,
+        fill_alpha_strided_scalar
+    );
+    be_inplace!(
+        swap_bgr_impl_neon,
+        swap_bgr_strided_neon,
+        swap_bgr_impl_scalar,
+        swap_bgr_strided_scalar
+    );
+    be_inplace!(
+        rotate_left_impl_neon,
+        rotate_left_strided_neon,
+        rotate_left_impl_scalar,
+        rotate_left_strided_scalar
+    );
+    be_inplace!(
+        rotate_right_impl_neon,
+        rotate_right_strided_neon,
+        rotate_right_impl_scalar,
+        rotate_right_strided_scalar
+    );
+    be_inplace!(
+        reverse_4bpp_impl_neon,
+        reverse_4bpp_strided_neon,
+        reverse_4bpp_impl_scalar,
+        reverse_4bpp_strided_scalar
+    );
+    be_inplace!(
+        fill_alpha_first_impl_neon,
+        fill_alpha_first_strided_neon,
+        fill_alpha_first_impl_scalar,
+        fill_alpha_first_strided_scalar
+    );
+
+    be_copy!(
+        copy_swap_br_impl_neon,
+        copy_swap_br_strided_neon,
+        copy_swap_br_impl_scalar,
+        copy_swap_br_strided_scalar
+    );
+    be_copy!(
+        gray_to_4bpp_impl_neon,
+        gray_to_4bpp_strided_neon,
+        gray_to_4bpp_impl_scalar,
+        gray_to_4bpp_strided_scalar
+    );
+    be_copy!(
+        gray_alpha_to_4bpp_impl_neon,
+        gray_alpha_to_4bpp_strided_neon,
+        gray_alpha_to_4bpp_impl_scalar,
+        gray_alpha_to_4bpp_strided_scalar
+    );
+    be_copy!(
+        copy_rotate_left_impl_neon,
+        copy_rotate_left_strided_neon,
+        copy_rotate_left_impl_scalar,
+        copy_rotate_left_strided_scalar
+    );
+    be_copy!(
+        copy_rotate_right_impl_neon,
+        copy_rotate_right_strided_neon,
+        copy_rotate_right_impl_scalar,
+        copy_rotate_right_strided_scalar
+    );
+    be_copy!(
+        copy_reverse_4bpp_impl_neon,
+        copy_reverse_4bpp_strided_neon,
+        copy_reverse_4bpp_impl_scalar,
+        copy_reverse_4bpp_strided_scalar
+    );
+    be_copy!(
+        gray_to_4bpp_alpha_first_impl_neon,
+        gray_to_4bpp_alpha_first_strided_neon,
+        gray_to_4bpp_alpha_first_impl_scalar,
+        gray_to_4bpp_alpha_first_strided_scalar
+    );
+    be_copy!(
+        gray_alpha_to_4bpp_alpha_first_impl_neon,
+        gray_alpha_to_4bpp_alpha_first_strided_neon,
+        gray_alpha_to_4bpp_alpha_first_impl_scalar,
+        gray_alpha_to_4bpp_alpha_first_strided_scalar
+    );
+    be_copy!(
+        convert_u8_to_u16_impl_neon,
+        convert_u8_to_u16_strided_neon,
+        convert_u8_to_u16_impl_scalar,
+        convert_u8_to_u16_strided_scalar
+    );
+    be_copy!(
+        convert_u16_to_u8_impl_neon,
+        convert_u16_to_u8_strided_neon,
+        convert_u16_to_u8_impl_scalar,
+        convert_u16_to_u8_strided_scalar
+    );
+}
+#[cfg(all(target_arch = "aarch64", target_endian = "big"))]
 use neon::*;
 
 #[cfg(target_arch = "wasm32")]
