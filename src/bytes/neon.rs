@@ -215,45 +215,93 @@ pub(super) fn fill_alpha_row_neon(token: NeonToken, row: &mut [u8]) {
     or_4bpp_inplace_row_neon(token, row, 0xFF00_0000);
 }
 
+const GRAY_EXPAND_M0_NEON: [u8; 16] = [0, 0, 0, 0x80, 1, 1, 1, 0x80, 2, 2, 2, 0x80, 3, 3, 3, 0x80];
+const GRAY_EXPAND_AF_M0_NEON: [u8; 16] =
+    [0x80, 0, 0, 0, 0x80, 1, 1, 1, 0x80, 2, 2, 2, 0x80, 3, 3, 3];
+const GA_EXPAND_M0_NEON: [u8; 16] = [0, 0, 0, 1, 2, 2, 2, 3, 4, 4, 4, 5, 6, 6, 6, 7];
+const GA_EXPAND_AF_M0_NEON: [u8; 16] = [1, 0, 0, 0, 3, 2, 2, 2, 5, 4, 4, 4, 7, 6, 6, 6];
+
 #[rite]
-pub(super) fn gray_to_4bpp_row_neon(_token: NeonToken, src: &[u8], dst: &mut [u8]) {
-    let masks: [[u8; 16]; 4] = [
-        [0, 0, 0, 0x80, 1, 1, 1, 0x80, 2, 2, 2, 0x80, 3, 3, 3, 0x80],
-        [4, 4, 4, 0x80, 5, 5, 5, 0x80, 6, 6, 6, 0x80, 7, 7, 7, 0x80],
-        [
-            8, 8, 8, 0x80, 9, 9, 9, 0x80, 10, 10, 10, 0x80, 11, 11, 11, 0x80,
-        ],
-        [
-            12, 12, 12, 0x80, 13, 13, 13, 0x80, 14, 14, 14, 0x80, 15, 15, 15, 0x80,
-        ],
-    ];
-    let m: [_; 4] = core::array::from_fn(|i| vld1q_u8(&masks[i]));
-    let ab: [u8; 16] = [0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF];
-    let alpha = vld1q_u8(&ab);
+fn gray_to_4bpp_shared_row_neon(
+    _token: NeonToken,
+    src: &[u8],
+    dst: &mut [u8],
+    m0_bytes: &[u8; 16],
+    alpha_u32: u32,
+) {
+    let m0 = vld1q_u8(m0_bytes);
+    let m1 = vaddq_u8(m0, vdupq_n_u8(4));
+    let m2 = vaddq_u8(m0, vdupq_n_u8(8));
+    let m3 = vaddq_u8(m0, vdupq_n_u8(12));
+    let alpha = vreinterpretq_u8_u32(vdupq_n_u32(alpha_u32));
     let npx = src.len().min(dst.len() / 4);
     let (s_chunks, s_rem) = src[..npx].as_chunks::<16>();
     let (d_chunks, d_rem) = dst[..npx * 4].as_chunks_mut::<64>();
     for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
         let grays = vld1q_u8(s);
-        let d4 = d.as_chunks_mut::<16>().0;
-        for (j, out) in d4.iter_mut().enumerate() {
-            vst1q_u8(out, vorrq_u8(vqtbl1q_u8(grays, m[j]), alpha));
-        }
+        let [d0, d1, d2, d3] = d.as_chunks_mut::<16>().0 else {
+            unreachable!()
+        };
+        vst1q_u8(d0, vorrq_u8(vqtbl1q_u8(grays, m0), alpha));
+        vst1q_u8(d1, vorrq_u8(vqtbl1q_u8(grays, m1), alpha));
+        vst1q_u8(d2, vorrq_u8(vqtbl1q_u8(grays, m2), alpha));
+        vst1q_u8(d3, vorrq_u8(vqtbl1q_u8(grays, m3), alpha));
     }
+    let s_rem = &s_rem[..s_rem.len() & 15];
     for (&v, d) in s_rem.iter().zip(d_rem.as_chunks_mut::<4>().0.iter_mut()) {
-        let g = v as u32;
-        *d = (g | (g << 8) | (g << 16) | 0xFF00_0000).to_le_bytes();
+        *d = ((v as u32).wrapping_mul(0x0101_0101) | alpha_u32).to_le_bytes();
     }
 }
 
+#[target_feature(enable = "neon")]
+#[inline(never)]
+fn gray_to_4bpp_shared_neon(
+    token: NeonToken,
+    src: &[u8],
+    dst: &mut [u8],
+    m0_bytes: &[u8; 16],
+    alpha_u32: u32,
+) {
+    gray_to_4bpp_shared_row_neon(token, src, dst, m0_bytes, alpha_u32);
+}
+
+#[target_feature(enable = "neon")]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn gray_to_4bpp_shared_strided_neon(
+    t: NeonToken,
+    src: &[u8],
+    dst: &mut [u8],
+    w: usize,
+    h: usize,
+    ss: usize,
+    ds: usize,
+    m0_bytes: &[u8; 16],
+    alpha_u32: u32,
+) {
+    strided_copy!(
+        |tok, sr, dr| gray_to_4bpp_shared_row_neon(tok, sr, dr, m0_bytes, alpha_u32),
+        t,
+        src,
+        dst,
+        w,
+        h,
+        ss,
+        ds,
+        1,
+        4
+    );
+}
+
 #[rite]
-pub(super) fn gray_alpha_to_4bpp_row_neon(_token: NeonToken, src: &[u8], dst: &mut [u8]) {
-    let masks: [[u8; 16]; 2] = [
-        [0, 0, 0, 1, 2, 2, 2, 3, 4, 4, 4, 5, 6, 6, 6, 7],
-        [8, 8, 8, 9, 10, 10, 10, 11, 12, 12, 12, 13, 14, 14, 14, 15],
-    ];
-    let m0 = vld1q_u8(&masks[0]);
-    let m1 = vld1q_u8(&masks[1]);
+fn gray_alpha_to_4bpp_shared_row_neon(
+    _token: NeonToken,
+    src: &[u8],
+    dst: &mut [u8],
+    m0_bytes: &[u8; 16],
+) {
+    let m0 = vld1q_u8(m0_bytes);
+    let m1 = vaddq_u8(m0, vdupq_n_u8(8));
     let npx = (src.len() / 2).min(dst.len() / 4);
     let (s_chunks, s_rem) = src[..npx * 2].as_chunks::<16>();
     let (d_chunks, d_rem) = dst[..npx * 4].as_chunks_mut::<32>();
@@ -265,15 +313,55 @@ pub(super) fn gray_alpha_to_4bpp_row_neon(_token: NeonToken, src: &[u8], dst: &m
         vst1q_u8(d0, vqtbl1q_u8(gas, m0));
         vst1q_u8(d1, vqtbl1q_u8(gas, m1));
     }
+    let s_rem = &s_rem[..s_rem.len() & 14];
     for (ga, d) in s_rem
         .as_chunks::<2>()
         .0
         .iter()
         .zip(d_rem.as_chunks_mut::<4>().0.iter_mut())
     {
-        let g = ga[0] as u32;
-        *d = (g | (g << 8) | (g << 16) | ((ga[1] as u32) << 24)).to_le_bytes();
+        let ga16 = ga[0] as u32 | ((ga[1] as u32) << 8);
+        let out = vqtbl1q_u8(vreinterpretq_u8_u32(vdupq_n_u32(ga16)), m0);
+        *d = vgetq_lane_u32::<0>(vreinterpretq_u32_u8(out)).to_le_bytes();
     }
+}
+
+#[target_feature(enable = "neon")]
+#[inline(never)]
+fn gray_alpha_to_4bpp_shared_neon(
+    token: NeonToken,
+    src: &[u8],
+    dst: &mut [u8],
+    m0_bytes: &[u8; 16],
+) {
+    gray_alpha_to_4bpp_shared_row_neon(token, src, dst, m0_bytes);
+}
+
+#[target_feature(enable = "neon")]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn gray_alpha_to_4bpp_shared_strided_neon(
+    t: NeonToken,
+    src: &[u8],
+    dst: &mut [u8],
+    w: usize,
+    h: usize,
+    ss: usize,
+    ds: usize,
+    m0_bytes: &[u8; 16],
+) {
+    strided_copy!(
+        |tok, sr, dr| gray_alpha_to_4bpp_shared_row_neon(tok, sr, dr, m0_bytes),
+        t,
+        src,
+        dst,
+        w,
+        h,
+        ss,
+        ds,
+        2,
+        4
+    );
 }
 
 // 3bpp swap in-place: vld3q deinterleaves channels, swap, vst3q reinterleaves.
@@ -330,69 +418,6 @@ pub(super) fn fill_alpha_first_row_neon(token: NeonToken, row: &mut [u8]) {
     or_4bpp_inplace_row_neon(token, row, 0x0000_00FF);
 }
 
-#[rite]
-pub(super) fn gray_to_4bpp_alpha_first_row_neon(_token: NeonToken, src: &[u8], dst: &mut [u8]) {
-    let masks: [[u8; 16]; 4] = [
-        [0x80, 0, 0, 0, 0x80, 1, 1, 1, 0x80, 2, 2, 2, 0x80, 3, 3, 3],
-        [0x80, 4, 4, 4, 0x80, 5, 5, 5, 0x80, 6, 6, 6, 0x80, 7, 7, 7],
-        [
-            0x80, 8, 8, 8, 0x80, 9, 9, 9, 0x80, 10, 10, 10, 0x80, 11, 11, 11,
-        ],
-        [
-            0x80, 12, 12, 12, 0x80, 13, 13, 13, 0x80, 14, 14, 14, 0x80, 15, 15, 15,
-        ],
-    ];
-    let m: [_; 4] = core::array::from_fn(|i| vld1q_u8(&masks[i]));
-    let ab: [u8; 16] = [0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0];
-    let alpha = vld1q_u8(&ab);
-    let npx = src.len().min(dst.len() / 4);
-    let (s_chunks, s_rem) = src[..npx].as_chunks::<16>();
-    let (d_chunks, d_rem) = dst[..npx * 4].as_chunks_mut::<64>();
-    for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
-        let grays = vld1q_u8(s);
-        let d4 = d.as_chunks_mut::<16>().0;
-        for (j, out) in d4.iter_mut().enumerate() {
-            vst1q_u8(out, vorrq_u8(vqtbl1q_u8(grays, m[j]), alpha));
-        }
-    }
-    for (&v, d) in s_rem.iter().zip(d_rem.as_chunks_mut::<4>().0.iter_mut()) {
-        *d = [0xFF, v, v, v];
-    }
-}
-
-#[rite]
-pub(super) fn gray_alpha_to_4bpp_alpha_first_row_neon(
-    _token: NeonToken,
-    src: &[u8],
-    dst: &mut [u8],
-) {
-    let masks: [[u8; 16]; 2] = [
-        [1, 0, 0, 0, 3, 2, 2, 2, 5, 4, 4, 4, 7, 6, 6, 6],
-        [9, 8, 8, 8, 11, 10, 10, 10, 13, 12, 12, 12, 15, 14, 14, 14],
-    ];
-    let m0 = vld1q_u8(&masks[0]);
-    let m1 = vld1q_u8(&masks[1]);
-    let npx = (src.len() / 2).min(dst.len() / 4);
-    let (s_chunks, s_rem) = src[..npx * 2].as_chunks::<16>();
-    let (d_chunks, d_rem) = dst[..npx * 4].as_chunks_mut::<32>();
-    for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
-        let gas = vld1q_u8(s);
-        let [d0, d1] = d.as_chunks_mut::<16>().0 else {
-            unreachable!()
-        };
-        vst1q_u8(d0, vqtbl1q_u8(gas, m0));
-        vst1q_u8(d1, vqtbl1q_u8(gas, m1));
-    }
-    for (ga, d) in s_rem
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .zip(d_rem.as_chunks_mut::<4>().0.iter_mut())
-    {
-        *d = [ga[1], ga[0], ga[0], ga[0]];
-    }
-}
-
 // ===========================================================================
 // ARM arcane contiguous wrappers
 // ===========================================================================
@@ -411,11 +436,11 @@ pub(super) fn fill_alpha_impl_neon(t: NeonToken, b: &mut [u8]) {
 }
 #[arcane]
 pub(super) fn gray_to_4bpp_impl_neon(t: NeonToken, s: &[u8], d: &mut [u8]) {
-    gray_to_4bpp_row_neon(t, s, d);
+    gray_to_4bpp_shared_neon(t, s, d, &GRAY_EXPAND_M0_NEON, 0xFF00_0000);
 }
 #[arcane]
 pub(super) fn gray_alpha_to_4bpp_impl_neon(t: NeonToken, s: &[u8], d: &mut [u8]) {
-    gray_alpha_to_4bpp_row_neon(t, s, d);
+    gray_alpha_to_4bpp_shared_neon(t, s, d, &GA_EXPAND_M0_NEON);
 }
 #[arcane]
 pub(super) fn swap_bgr_impl_neon(t: NeonToken, b: &mut [u8]) {
@@ -451,11 +476,11 @@ pub(super) fn fill_alpha_first_impl_neon(t: NeonToken, b: &mut [u8]) {
 }
 #[arcane]
 pub(super) fn gray_to_4bpp_alpha_first_impl_neon(t: NeonToken, s: &[u8], d: &mut [u8]) {
-    gray_to_4bpp_alpha_first_row_neon(t, s, d);
+    gray_to_4bpp_shared_neon(t, s, d, &GRAY_EXPAND_AF_M0_NEON, 0x0000_00FF);
 }
 #[arcane]
 pub(super) fn gray_alpha_to_4bpp_alpha_first_impl_neon(t: NeonToken, s: &[u8], d: &mut [u8]) {
-    gray_alpha_to_4bpp_alpha_first_row_neon(t, s, d);
+    gray_alpha_to_4bpp_shared_neon(t, s, d, &GA_EXPAND_AF_M0_NEON);
 }
 
 // ===========================================================================
@@ -504,7 +529,7 @@ pub(super) fn gray_to_4bpp_strided_neon(
     ss: usize,
     ds: usize,
 ) {
-    strided_copy!(gray_to_4bpp_row_neon, t, src, dst, w, h, ss, ds, 1, 4);
+    gray_to_4bpp_shared_strided_neon(t, src, dst, w, h, ss, ds, &GRAY_EXPAND_M0_NEON, 0xFF00_0000);
 }
 #[arcane]
 pub(super) fn gray_alpha_to_4bpp_strided_neon(
@@ -516,7 +541,7 @@ pub(super) fn gray_alpha_to_4bpp_strided_neon(
     ss: usize,
     ds: usize,
 ) {
-    strided_copy!(gray_alpha_to_4bpp_row_neon, t, src, dst, w, h, ss, ds, 2, 4);
+    gray_alpha_to_4bpp_shared_strided_neon(t, src, dst, w, h, ss, ds, &GA_EXPAND_M0_NEON);
 }
 #[arcane]
 pub(super) fn swap_bgr_strided_neon(
@@ -614,8 +639,7 @@ pub(super) fn gray_to_4bpp_alpha_first_strided_neon(
     ss: usize,
     ds: usize,
 ) {
-    strided_copy!(
-        gray_to_4bpp_alpha_first_row_neon,
+    gray_to_4bpp_shared_strided_neon(
         t,
         src,
         dst,
@@ -623,8 +647,8 @@ pub(super) fn gray_to_4bpp_alpha_first_strided_neon(
         h,
         ss,
         ds,
-        1,
-        4
+        &GRAY_EXPAND_AF_M0_NEON,
+        0x0000_00FF,
     );
 }
 #[arcane]
@@ -637,18 +661,7 @@ pub(super) fn gray_alpha_to_4bpp_alpha_first_strided_neon(
     ss: usize,
     ds: usize,
 ) {
-    strided_copy!(
-        gray_alpha_to_4bpp_alpha_first_row_neon,
-        t,
-        src,
-        dst,
-        w,
-        h,
-        ss,
-        ds,
-        2,
-        4
-    );
+    gray_alpha_to_4bpp_shared_strided_neon(t, src, dst, w, h, ss, ds, &GA_EXPAND_AF_M0_NEON);
 }
 
 // ===========================================================================
@@ -662,7 +675,7 @@ mod sample_ops {
     // Depth conversions
     // -----------------------------------------------------------------------
 
-    /// u8 → u16 via `v * 257`. 16 elements/iter.
+    /// u8 → u16 via byte duplication (`v * 257 == (v << 8) | v`). 16 elements/iter.
     #[rite]
     pub(in crate::bytes) fn convert_u8_to_u16_row_neon(_t: NeonToken, src: &[u8], dst: &mut [u8]) {
         let n = src.len().min(dst.len() / 2);
@@ -670,39 +683,37 @@ mod sample_ops {
         let (d_chunks, d_rem) = dst[..n * 2].as_chunks_mut::<32>();
         for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
             let v = vld1q_u8(s);
-            let lo = vmulq_n_u16(vmovl_u8(vget_low_u8(v)), 257);
-            let hi = vmulq_n_u16(vmovl_high_u8(v), 257);
             let [d0, d1] = d.as_chunks_mut::<16>().0 else {
                 unreachable!()
             };
-            vst1q_u8(d0, vreinterpretq_u8_u16(lo));
-            vst1q_u8(d1, vreinterpretq_u8_u16(hi));
+            vst1q_u8(d0, vzip1q_u8(v, v));
+            vst1q_u8(d1, vzip2q_u8(v, v));
         }
+        let s_rem = &s_rem[..s_rem.len() & 15];
         for (&s, d) in s_rem.iter().zip(d_rem.as_chunks_mut::<2>().0.iter_mut()) {
-            *d = ((s as u16) * 257).to_ne_bytes();
+            *d = [s, s];
         }
     }
 
-    /// u16 → u8 rounded to nearest, equivalent to `(v + 128) / 257`. 8 elements/iter.
+    /// u16 → u8 rounded to nearest: `t = v.saturating_add(128); (t - (t >> 8)) >> 8`
+    /// (exact for all 65,536 u16 values). 16 elements/iter.
     #[rite]
     pub(in crate::bytes) fn convert_u16_to_u8_row_neon(_t: NeonToken, src: &[u8], dst: &mut [u8]) {
+        let c128 = vdupq_n_u16(128);
         let n = (src.len() / 2).min(dst.len());
-        let (s_chunks, s_rem) = src[..n * 2].as_chunks::<16>();
-        let (d_chunks, d_rem) = dst[..n].as_chunks_mut::<8>();
+        let (s_chunks, s_rem) = src[..n * 2].as_chunks::<32>();
+        let (d_chunks, d_rem) = dst[..n].as_chunks_mut::<16>();
         for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
-            let v = vreinterpretq_u16_u8(vld1q_u8(s));
-            let lo = vshrq_n_u32::<16>(vmulq_n_u32(
-                vaddq_u32(vmovl_u16(vget_low_u16(v)), vdupq_n_u32(129)),
-                255,
-            ));
-            let hi = vshrq_n_u32::<16>(vmulq_n_u32(
-                vaddq_u32(vmovl_high_u16(v), vdupq_n_u32(129)),
-                255,
-            ));
-            let packed16 = vcombine_u16(vmovn_u32(lo), vmovn_u32(hi));
-            let packed8 = vmovn_u16(packed16);
-            vst1_u8(d, packed8);
+            let [s0, s1] = s.as_chunks::<16>().0 else {
+                unreachable!()
+            };
+            let t0 = vqaddq_u16(vreinterpretq_u16_u8(vld1q_u8(s0)), c128);
+            let t1 = vqaddq_u16(vreinterpretq_u16_u8(vld1q_u8(s1)), c128);
+            let r0 = vshrq_n_u16::<8>(vsubq_u16(t0, vshrq_n_u16::<8>(t0)));
+            let r1 = vshrq_n_u16::<8>(vsubq_u16(t1, vshrq_n_u16::<8>(t1)));
+            vst1q_u8(d, vcombine_u8(vmovn_u16(r0), vmovn_u16(r1)));
         }
+        let s_rem = &s_rem[..s_rem.len() & 30];
         for (s, d) in s_rem.as_chunks::<2>().0.iter().zip(d_rem.iter_mut()) {
             let v = u16::from_ne_bytes(*s);
             *d = ((v as u32 + 128) / 257) as u8;
