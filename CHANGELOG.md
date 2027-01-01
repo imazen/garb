@@ -18,10 +18,12 @@
   fallbacks with compile-time channel positions. Reduces code size across
   x86-64, AArch64, and Wasm128 builds while preserving SSE2 autovectorization
   on non-AVX2 x86-64 CPUs.
-- Accelerated 3bpp→4bpp expansion on AVX2 (`shuf24` + overlapping SIMD tails),
-  4bpp→3bpp stripping on AVX2 (128B→96B direct unrolling), 4bpp weighted luma
-  on AVX2 (`vpmaddwd`), and `convert_u8_to_u16` / `convert_u16_to_u8` on AVX2,
-  NEON, and Wasm128.
+- Accelerated 3bpp→4bpp expansion on AVX2 (`shuf24` + overlapping SIMD tails)
+  and Wasm128 (48B→64B unrolled blocks with overlapping 16px tails),
+  4bpp→3bpp stripping on AVX2 (128B→96B direct unrolling) and Wasm128
+  (64B→48B direct stores without stack spills), 4bpp Wasm128 swizzles
+  (4×16B unrolling), 4bpp weighted luma on AVX2 (`vpmaddwd`), and
+  `convert_u8_to_u16` / `convert_u16_to_u8` on AVX2, NEON, and Wasm128.
 
 ### Fixed
 

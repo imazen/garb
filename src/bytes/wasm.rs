@@ -6,7 +6,21 @@ use archmage::prelude::*;
 
 #[rite]
 fn shuffle_4bpp_inplace_row_wasm128(_token: Wasm128Token, row: &mut [u8], mask: v128) {
-    let (chunks, rem) = row.as_chunks_mut::<16>();
+    let (chunks64, rem64) = row.as_chunks_mut::<64>();
+    for chunk in chunks64 {
+        let [c0, c1, c2, c3] = chunk.as_chunks_mut::<16>().0 else {
+            unreachable!()
+        };
+        let v0 = v128_load(c0);
+        let v1 = v128_load(c1);
+        let v2 = v128_load(c2);
+        let v3 = v128_load(c3);
+        v128_store(c0, i8x16_swizzle(v0, mask));
+        v128_store(c1, i8x16_swizzle(v1, mask));
+        v128_store(c2, i8x16_swizzle(v2, mask));
+        v128_store(c3, i8x16_swizzle(v3, mask));
+    }
+    let (chunks, rem) = rem64.as_chunks_mut::<16>();
     for chunk in chunks {
         let v = v128_load(chunk);
         v128_store(chunk, i8x16_swizzle(v, mask));
@@ -42,8 +56,26 @@ fn shuffle_4bpp_inplace_strided_wasm128(
 #[rite]
 fn shuffle_4bpp_copy_row_wasm128(_token: Wasm128Token, src: &[u8], dst: &mut [u8], mask: v128) {
     let n = src.len().min(dst.len());
-    let (s_chunks, s_rem) = src[..n].as_chunks::<16>();
-    let (d_chunks, d_rem) = dst[..n].as_chunks_mut::<16>();
+    let (s64, s_rem64) = src[..n].as_chunks::<64>();
+    let (d64, d_rem64) = dst[..n].as_chunks_mut::<64>();
+    for (s, d) in s64.iter().zip(d64.iter_mut()) {
+        let [s0, s1, s2, s3] = s.as_chunks::<16>().0 else {
+            unreachable!()
+        };
+        let [d0, d1, d2, d3] = d.as_chunks_mut::<16>().0 else {
+            unreachable!()
+        };
+        let v0 = v128_load(s0);
+        let v1 = v128_load(s1);
+        let v2 = v128_load(s2);
+        let v3 = v128_load(s3);
+        v128_store(d0, i8x16_swizzle(v0, mask));
+        v128_store(d1, i8x16_swizzle(v1, mask));
+        v128_store(d2, i8x16_swizzle(v2, mask));
+        v128_store(d3, i8x16_swizzle(v3, mask));
+    }
+    let (s_chunks, s_rem) = s_rem64.as_chunks::<16>();
+    let (d_chunks, d_rem) = d_rem64.as_chunks_mut::<16>();
     for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
         let v = v128_load(s);
         v128_store(d, i8x16_swizzle(v, mask));
@@ -140,8 +172,30 @@ pub(super) fn fill_alpha_row_wasm128(token: Wasm128Token, row: &mut [u8]) {
 }
 
 #[rite]
-fn expand_rgb_3to4_row_wasm128(
+fn expand_rgb_3to4_16_wasm128(
     _token: Wasm128Token,
+    s48: &[u8; 48],
+    d64: &mut [u8; 64],
+    shuf: v128,
+    shuf_hi4: v128,
+    alpha: v128,
+) {
+    let s0: &[u8; 16] = s48[0..16].try_into().unwrap();
+    let s1: &[u8; 16] = s48[12..28].try_into().unwrap();
+    let s2: &[u8; 16] = s48[24..40].try_into().unwrap();
+    let s3: &[u8; 16] = s48[32..48].try_into().unwrap();
+    let [d0, d1, d2, d3] = d64.as_chunks_mut::<16>().0 else {
+        unreachable!()
+    };
+    v128_store(d0, v128_or(i8x16_swizzle(v128_load(s0), shuf), alpha));
+    v128_store(d1, v128_or(i8x16_swizzle(v128_load(s1), shuf), alpha));
+    v128_store(d2, v128_or(i8x16_swizzle(v128_load(s2), shuf), alpha));
+    v128_store(d3, v128_or(i8x16_swizzle(v128_load(s3), shuf_hi4), alpha));
+}
+
+#[rite]
+fn expand_rgb_3to4_row_wasm128(
+    token: Wasm128Token,
     src: &[u8],
     dst: &mut [u8],
     shuf: v128,
@@ -149,26 +203,34 @@ fn expand_rgb_3to4_row_wasm128(
 ) {
     let alpha = u32x4_splat(alpha_u32);
     let npx = (src.len() / 3).min(dst.len() / 4);
-    let src = &src[..npx * 3];
-    let dst = &mut dst[..npx * 4];
-    let (mut is, mut id) = (0, 0);
-    while let (Some(s), Some(d)) = (
-        src.get(is..).and_then(|r| r.first_chunk::<16>()),
-        dst.get_mut(id..).and_then(|r| r.first_chunk_mut::<16>()),
-    ) {
-        v128_store(d, v128_or(i8x16_swizzle(v128_load(s), shuf), alpha));
-        is += 12;
-        id += 16;
-    }
-    let rem_len = (src.len() - is) & 15;
-    if let (Some(sr), Some(dr)) = (src.get(is..is + rem_len), dst.get_mut(id..)) {
-        let s_px = sr.as_chunks::<3>().0;
-        let d_px = dr.as_chunks_mut::<4>().0;
-        for j in 0..s_px.len().min(d_px.len()) {
-            let s = s_px[j];
+    if let Some(tail) = npx.checked_sub(16) {
+        let shuf_hi4 = i8x16_add(shuf, i8x16_splat(4));
+        let (s48, _) = src[..npx * 3].as_chunks::<48>();
+        let (d64, _) = dst[..npx * 4].as_chunks_mut::<64>();
+        let blocks = s48.len().min(d64.len());
+        for (s, d) in s48.iter().zip(d64.iter_mut()) {
+            expand_rgb_3to4_16_wasm128(token, s, d, shuf, shuf_hi4, alpha);
+        }
+        if blocks * 16 < npx
+            && let (Some(sl), Some(dl)) = (
+                src.get(tail * 3..).and_then(|r| r.first_chunk::<48>()),
+                dst.get_mut(tail * 4..)
+                    .and_then(|r| r.first_chunk_mut::<64>()),
+            )
+        {
+            expand_rgb_3to4_16_wasm128(token, sl, dl, shuf, shuf_hi4, alpha);
+        }
+    } else {
+        for (s, d) in src[..npx * 3]
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .zip(dst[..npx * 4].as_chunks_mut::<4>().0.iter_mut())
+            .take(15)
+        {
             let px3 = s[0] as u32 | ((s[1] as u32) << 8) | ((s[2] as u32) << 16);
             let out = v128_or(i8x16_swizzle(u32x4_splat(px3), shuf), alpha);
-            d_px[j] = u32x4_extract_lane::<0>(out).to_le_bytes();
+            *d = u32x4_extract_lane::<0>(out).to_le_bytes();
         }
     }
 }
@@ -214,25 +276,56 @@ fn expand_rgb_3to4_strided_wasm128(
 }
 
 #[rite]
-fn strip_4to3_row_wasm128(_token: Wasm128Token, src: &[u8], dst: &mut [u8], mask: v128) {
+fn strip_4to3_16_wasm128(_token: Wasm128Token, s64: &[u8; 64], d48: &mut [u8; 48], mask: v128) {
+    let [s0, s1, s2, s3] = s64.as_chunks::<16>().0 else {
+        unreachable!()
+    };
+    let r0 = i8x16_swizzle(v128_load(s0), mask);
+    let r1 = i8x16_swizzle(v128_load(s1), mask);
+    let r2 = i8x16_swizzle(v128_load(s2), mask);
+    let r3 = i8x16_swizzle(v128_load(s3), mask);
+    let d0: &mut [u8; 16] = (&mut d48[0..16]).try_into().unwrap();
+    v128_store(d0, r0);
+    let d1: &mut [u8; 16] = (&mut d48[12..28]).try_into().unwrap();
+    v128_store(d1, r1);
+    let d2: &mut [u8; 16] = (&mut d48[24..40]).try_into().unwrap();
+    v128_store(d2, r2);
+    d48[36..44].copy_from_slice(&u64x2_extract_lane::<0>(r3).to_le_bytes());
+    d48[44..48].copy_from_slice(&u32x4_extract_lane::<2>(r3).to_le_bytes());
+}
+
+#[rite]
+fn strip_4to3_row_wasm128(token: Wasm128Token, src: &[u8], dst: &mut [u8], mask: v128) {
     let npx = (src.len() / 4).min(dst.len() / 3);
-    let (s_chunks, s_rem) = src[..npx * 4].as_chunks::<16>();
-    let (d_chunks, d_rem) = dst[..npx * 3].as_chunks_mut::<12>();
-    for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
-        let v = v128_load(s);
-        let mut tmp = [0u8; 16];
-        v128_store(&mut tmp, i8x16_swizzle(v, mask));
-        d.copy_from_slice(&tmp[..12]);
-    }
-    let s_px = s_rem[..s_rem.len() & 12].as_chunks::<4>().0;
-    let d_px = d_rem.as_chunks_mut::<3>().0;
-    for j in 0..s_px.len().min(d_px.len()) {
-        let out = u32x4_extract_lane::<0>(i8x16_swizzle(
-            u32x4_splat(u32::from_le_bytes(s_px[j])),
-            mask,
-        ))
-        .to_le_bytes();
-        d_px[j] = [out[0], out[1], out[2]];
+    if let Some(tail) = npx.checked_sub(16) {
+        let (s64, _) = src[..npx * 4].as_chunks::<64>();
+        let (d48, _) = dst[..npx * 3].as_chunks_mut::<48>();
+        let blocks = s64.len().min(d48.len());
+        for (s, d) in s64.iter().zip(d48.iter_mut()) {
+            strip_4to3_16_wasm128(token, s, d, mask);
+        }
+        if blocks * 16 < npx
+            && let (Some(sl), Some(dl)) = (
+                src.get(tail * 4..).and_then(|r| r.first_chunk::<64>()),
+                dst.get_mut(tail * 3..)
+                    .and_then(|r| r.first_chunk_mut::<48>()),
+            )
+        {
+            strip_4to3_16_wasm128(token, sl, dl, mask);
+        }
+    } else {
+        for (s, d) in src[..npx * 4]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(dst[..npx * 3].as_chunks_mut::<3>().0.iter_mut())
+            .take(15)
+        {
+            let out =
+                u32x4_extract_lane::<0>(i8x16_swizzle(u32x4_splat(u32::from_le_bytes(*s)), mask))
+                    .to_le_bytes();
+            *d = [out[0], out[1], out[2]];
+        }
     }
 }
 
