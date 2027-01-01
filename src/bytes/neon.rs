@@ -1,7 +1,5 @@
 use archmage::prelude::*;
 
-use super::swap_br_pixel;
-
 // ===========================================================================
 // ARM NEON — rite row implementations
 //
@@ -72,25 +70,55 @@ use super::swap_br_pixel;
 // which use vmovl/vcvtq/vmulq rather than structure loads — see below.
 // ===========================================================================
 
+const BR_SHUF_MASK_NEON: [u8; 16] = [2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15];
+const ROTATE_LEFT_SHUF_NEON: [u8; 16] = [1, 2, 3, 0, 5, 6, 7, 4, 9, 10, 11, 8, 13, 14, 15, 12];
+const ROTATE_RIGHT_SHUF_NEON: [u8; 16] = [3, 0, 1, 2, 7, 4, 5, 6, 11, 8, 9, 10, 15, 12, 13, 14];
+const REVERSE_4BPP_SHUF_NEON: [u8; 16] = [3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12];
+
 #[rite]
-pub(super) fn swap_br_row_neon(_token: NeonToken, row: &mut [u8]) {
-    let mask_bytes: [u8; 16] = [2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15];
-    let mask = vld1q_u8(&mask_bytes);
+fn shuffle_4bpp_inplace_row_neon(_token: NeonToken, row: &mut [u8], mask_bytes: &[u8; 16]) {
+    let mask = vld1q_u8(mask_bytes);
     let (chunks, rem) = row.as_chunks_mut::<16>();
     for chunk in chunks {
         let v = vld1q_u8(chunk);
         vst1q_u8(chunk, vqtbl1q_u8(v, mask));
     }
-    let rem_px = rem.as_chunks_mut::<4>().0;
-    for px in rem_px {
-        *px = swap_br_pixel(*px);
+    let rem_len = rem.len() & 12;
+    for px in rem[..rem_len].as_chunks_mut::<4>().0 {
+        let v = vreinterpretq_u8_u32(vdupq_n_u32(u32::from_ne_bytes(*px)));
+        *px = vgetq_lane_u32::<0>(vreinterpretq_u32_u8(vqtbl1q_u8(v, mask))).to_ne_bytes();
     }
 }
 
+#[target_feature(enable = "neon")]
+#[inline(never)]
+fn shuffle_4bpp_inplace_strided_neon(
+    t: NeonToken,
+    buf: &mut [u8],
+    w: usize,
+    h: usize,
+    stride: usize,
+    mask_bytes: &[u8; 16],
+) {
+    strided_inplace!(
+        |tok, r| shuffle_4bpp_inplace_row_neon(tok, r, mask_bytes),
+        t,
+        buf,
+        w,
+        h,
+        stride,
+        4
+    );
+}
+
 #[rite]
-pub(super) fn copy_swap_br_row_neon(_token: NeonToken, src: &[u8], dst: &mut [u8]) {
-    let mask_bytes: [u8; 16] = [2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15];
-    let mask = vld1q_u8(&mask_bytes);
+fn shuffle_4bpp_copy_row_neon(
+    _token: NeonToken,
+    src: &[u8],
+    dst: &mut [u8],
+    mask_bytes: &[u8; 16],
+) {
+    let mask = vld1q_u8(mask_bytes);
     let n = src.len().min(dst.len());
     let (s_chunks, s_rem) = src[..n].as_chunks::<16>();
     let (d_chunks, d_rem) = dst[..n].as_chunks_mut::<16>();
@@ -98,29 +126,93 @@ pub(super) fn copy_swap_br_row_neon(_token: NeonToken, src: &[u8], dst: &mut [u8
         let v = vld1q_u8(s);
         vst1q_u8(d, vqtbl1q_u8(v, mask));
     }
-    for (s, d) in s_rem
+    let rem_len = s_rem.len() & 12;
+    for (s, d) in s_rem[..rem_len]
         .as_chunks::<4>()
         .0
         .iter()
-        .zip(d_rem.as_chunks_mut::<4>().0.iter_mut())
+        .zip(d_rem[..rem_len].as_chunks_mut::<4>().0.iter_mut())
     {
-        *d = swap_br_pixel(*s);
+        let v = vreinterpretq_u8_u32(vdupq_n_u32(u32::from_ne_bytes(*s)));
+        *d = vgetq_lane_u32::<0>(vreinterpretq_u32_u8(vqtbl1q_u8(v, mask))).to_ne_bytes();
     }
 }
 
+#[target_feature(enable = "neon")]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn shuffle_4bpp_copy_strided_neon(
+    t: NeonToken,
+    src: &[u8],
+    dst: &mut [u8],
+    w: usize,
+    h: usize,
+    ss: usize,
+    ds: usize,
+    mask_bytes: &[u8; 16],
+) {
+    strided_copy!(
+        |tok, sr, dr| shuffle_4bpp_copy_row_neon(tok, sr, dr, mask_bytes),
+        t,
+        src,
+        dst,
+        w,
+        h,
+        ss,
+        ds,
+        4,
+        4
+    );
+}
+
 #[rite]
-pub(super) fn fill_alpha_row_neon(_token: NeonToken, row: &mut [u8]) {
-    let ab: [u8; 16] = [0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF];
-    let alpha = vld1q_u8(&ab);
+fn or_4bpp_inplace_row_neon(_token: NeonToken, row: &mut [u8], alpha: u32) {
+    let alpha_v = vreinterpretq_u8_u32(vdupq_n_u32(alpha));
     let (chunks, rem) = row.as_chunks_mut::<16>();
     for chunk in chunks {
         let v = vld1q_u8(chunk);
-        vst1q_u8(chunk, vorrq_u8(v, alpha));
+        vst1q_u8(chunk, vorrq_u8(v, alpha_v));
     }
-    for px in rem.as_chunks_mut::<4>().0 {
-        let v = u32::from_le_bytes(*px);
-        *px = (v | 0xFF00_0000).to_le_bytes();
+    let rem_len = rem.len() & 12;
+    for px in rem[..rem_len].as_chunks_mut::<4>().0 {
+        *px = (u32::from_le_bytes(*px) | alpha).to_le_bytes();
     }
+}
+
+#[target_feature(enable = "neon")]
+#[inline(never)]
+fn or_4bpp_inplace_strided_neon(
+    t: NeonToken,
+    buf: &mut [u8],
+    w: usize,
+    h: usize,
+    stride: usize,
+    alpha: u32,
+) {
+    strided_inplace!(
+        |tok, r| or_4bpp_inplace_row_neon(tok, r, alpha),
+        t,
+        buf,
+        w,
+        h,
+        stride,
+        4
+    );
+}
+
+#[rite]
+pub(super) fn swap_br_row_neon(token: NeonToken, row: &mut [u8]) {
+    shuffle_4bpp_inplace_row_neon(token, row, &BR_SHUF_MASK_NEON);
+}
+
+#[rite]
+pub(super) fn copy_swap_br_row_neon(token: NeonToken, src: &[u8], dst: &mut [u8]) {
+    shuffle_4bpp_copy_row_neon(token, src, dst, &BR_SHUF_MASK_NEON);
+}
+
+#[rite]
+pub(super) fn fill_alpha_row_neon(token: NeonToken, row: &mut [u8]) {
+    or_4bpp_inplace_row_neon(token, row, 0xFF00_0000);
 }
 
 #[rite]
@@ -204,122 +296,38 @@ pub(super) fn swap_bgr_row_neon(_token: NeonToken, row: &mut [u8]) {
 // ===========================================================================
 
 #[rite]
-pub(super) fn rotate_left_row_neon(_token: NeonToken, row: &mut [u8]) {
-    let mask_bytes: [u8; 16] = [1, 2, 3, 0, 5, 6, 7, 4, 9, 10, 11, 8, 13, 14, 15, 12];
-    let mask = vld1q_u8(&mask_bytes);
-    let (chunks, rem) = row.as_chunks_mut::<16>();
-    for chunk in chunks {
-        let v = vld1q_u8(chunk);
-        vst1q_u8(chunk, vqtbl1q_u8(v, mask));
-    }
-    for px in rem.as_chunks_mut::<4>().0 {
-        *px = [px[1], px[2], px[3], px[0]];
-    }
+pub(super) fn rotate_left_row_neon(token: NeonToken, row: &mut [u8]) {
+    shuffle_4bpp_inplace_row_neon(token, row, &ROTATE_LEFT_SHUF_NEON);
 }
 
 #[rite]
-pub(super) fn copy_rotate_left_row_neon(_token: NeonToken, src: &[u8], dst: &mut [u8]) {
-    let mask_bytes: [u8; 16] = [1, 2, 3, 0, 5, 6, 7, 4, 9, 10, 11, 8, 13, 14, 15, 12];
-    let mask = vld1q_u8(&mask_bytes);
-    let n = src.len().min(dst.len());
-    let (s_chunks, s_rem) = src[..n].as_chunks::<16>();
-    let (d_chunks, d_rem) = dst[..n].as_chunks_mut::<16>();
-    for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
-        let v = vld1q_u8(s);
-        vst1q_u8(d, vqtbl1q_u8(v, mask));
-    }
-    for (s, d) in s_rem
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .zip(d_rem.as_chunks_mut::<4>().0.iter_mut())
-    {
-        *d = [s[1], s[2], s[3], s[0]];
-    }
+pub(super) fn copy_rotate_left_row_neon(token: NeonToken, src: &[u8], dst: &mut [u8]) {
+    shuffle_4bpp_copy_row_neon(token, src, dst, &ROTATE_LEFT_SHUF_NEON);
 }
 
 #[rite]
-pub(super) fn rotate_right_row_neon(_token: NeonToken, row: &mut [u8]) {
-    let mask_bytes: [u8; 16] = [3, 0, 1, 2, 7, 4, 5, 6, 11, 8, 9, 10, 15, 12, 13, 14];
-    let mask = vld1q_u8(&mask_bytes);
-    let (chunks, rem) = row.as_chunks_mut::<16>();
-    for chunk in chunks {
-        let v = vld1q_u8(chunk);
-        vst1q_u8(chunk, vqtbl1q_u8(v, mask));
-    }
-    for px in rem.as_chunks_mut::<4>().0 {
-        *px = [px[3], px[0], px[1], px[2]];
-    }
+pub(super) fn rotate_right_row_neon(token: NeonToken, row: &mut [u8]) {
+    shuffle_4bpp_inplace_row_neon(token, row, &ROTATE_RIGHT_SHUF_NEON);
 }
 
 #[rite]
-pub(super) fn copy_rotate_right_row_neon(_token: NeonToken, src: &[u8], dst: &mut [u8]) {
-    let mask_bytes: [u8; 16] = [3, 0, 1, 2, 7, 4, 5, 6, 11, 8, 9, 10, 15, 12, 13, 14];
-    let mask = vld1q_u8(&mask_bytes);
-    let n = src.len().min(dst.len());
-    let (s_chunks, s_rem) = src[..n].as_chunks::<16>();
-    let (d_chunks, d_rem) = dst[..n].as_chunks_mut::<16>();
-    for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
-        let v = vld1q_u8(s);
-        vst1q_u8(d, vqtbl1q_u8(v, mask));
-    }
-    for (s, d) in s_rem
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .zip(d_rem.as_chunks_mut::<4>().0.iter_mut())
-    {
-        *d = [s[3], s[0], s[1], s[2]];
-    }
+pub(super) fn copy_rotate_right_row_neon(token: NeonToken, src: &[u8], dst: &mut [u8]) {
+    shuffle_4bpp_copy_row_neon(token, src, dst, &ROTATE_RIGHT_SHUF_NEON);
 }
 
 #[rite]
-pub(super) fn reverse_4bpp_row_neon(_token: NeonToken, row: &mut [u8]) {
-    let mask_bytes: [u8; 16] = [3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12];
-    let mask = vld1q_u8(&mask_bytes);
-    let (chunks, rem) = row.as_chunks_mut::<16>();
-    for chunk in chunks {
-        let v = vld1q_u8(chunk);
-        vst1q_u8(chunk, vqtbl1q_u8(v, mask));
-    }
-    for px in rem.as_chunks_mut::<4>().0 {
-        *px = u32::from_ne_bytes(*px).swap_bytes().to_ne_bytes();
-    }
+pub(super) fn reverse_4bpp_row_neon(token: NeonToken, row: &mut [u8]) {
+    shuffle_4bpp_inplace_row_neon(token, row, &REVERSE_4BPP_SHUF_NEON);
 }
 
 #[rite]
-pub(super) fn copy_reverse_4bpp_row_neon(_token: NeonToken, src: &[u8], dst: &mut [u8]) {
-    let mask_bytes: [u8; 16] = [3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12];
-    let mask = vld1q_u8(&mask_bytes);
-    let n = src.len().min(dst.len());
-    let (s_chunks, s_rem) = src[..n].as_chunks::<16>();
-    let (d_chunks, d_rem) = dst[..n].as_chunks_mut::<16>();
-    for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
-        let v = vld1q_u8(s);
-        vst1q_u8(d, vqtbl1q_u8(v, mask));
-    }
-    for (s, d) in s_rem
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .zip(d_rem.as_chunks_mut::<4>().0.iter_mut())
-    {
-        *d = u32::from_ne_bytes(*s).swap_bytes().to_ne_bytes();
-    }
+pub(super) fn copy_reverse_4bpp_row_neon(token: NeonToken, src: &[u8], dst: &mut [u8]) {
+    shuffle_4bpp_copy_row_neon(token, src, dst, &REVERSE_4BPP_SHUF_NEON);
 }
 
 #[rite]
-pub(super) fn fill_alpha_first_row_neon(_token: NeonToken, row: &mut [u8]) {
-    let ab: [u8; 16] = [0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0];
-    let alpha = vld1q_u8(&ab);
-    let (chunks, rem) = row.as_chunks_mut::<16>();
-    for chunk in chunks {
-        let v = vld1q_u8(chunk);
-        vst1q_u8(chunk, vorrq_u8(v, alpha));
-    }
-    for px in rem.as_chunks_mut::<4>().0 {
-        px[0] = 0xFF;
-    }
+pub(super) fn fill_alpha_first_row_neon(token: NeonToken, row: &mut [u8]) {
+    or_4bpp_inplace_row_neon(token, row, 0x0000_00FF);
 }
 
 #[rite]
@@ -462,7 +470,7 @@ pub(super) fn swap_br_strided_neon(
     h: usize,
     stride: usize,
 ) {
-    strided_inplace!(swap_br_row_neon, t, buf, w, h, stride, 4);
+    shuffle_4bpp_inplace_strided_neon(t, buf, w, h, stride, &BR_SHUF_MASK_NEON);
 }
 #[arcane]
 pub(super) fn copy_swap_br_strided_neon(
@@ -474,7 +482,7 @@ pub(super) fn copy_swap_br_strided_neon(
     ss: usize,
     ds: usize,
 ) {
-    strided_copy!(copy_swap_br_row_neon, t, src, dst, w, h, ss, ds, 4, 4);
+    shuffle_4bpp_copy_strided_neon(t, src, dst, w, h, ss, ds, &BR_SHUF_MASK_NEON);
 }
 #[arcane]
 pub(super) fn fill_alpha_strided_neon(
@@ -484,7 +492,7 @@ pub(super) fn fill_alpha_strided_neon(
     h: usize,
     stride: usize,
 ) {
-    strided_inplace!(fill_alpha_row_neon, t, buf, w, h, stride, 4);
+    or_4bpp_inplace_strided_neon(t, buf, w, h, stride, 0xFF00_0000);
 }
 #[arcane]
 pub(super) fn gray_to_4bpp_strided_neon(
@@ -528,7 +536,7 @@ pub(super) fn rotate_left_strided_neon(
     h: usize,
     stride: usize,
 ) {
-    strided_inplace!(rotate_left_row_neon, t, buf, w, h, stride, 4);
+    shuffle_4bpp_inplace_strided_neon(t, buf, w, h, stride, &ROTATE_LEFT_SHUF_NEON);
 }
 #[arcane]
 pub(super) fn copy_rotate_left_strided_neon(
@@ -540,7 +548,7 @@ pub(super) fn copy_rotate_left_strided_neon(
     ss: usize,
     ds: usize,
 ) {
-    strided_copy!(copy_rotate_left_row_neon, t, src, dst, w, h, ss, ds, 4, 4);
+    shuffle_4bpp_copy_strided_neon(t, src, dst, w, h, ss, ds, &ROTATE_LEFT_SHUF_NEON);
 }
 #[arcane]
 pub(super) fn rotate_right_strided_neon(
@@ -550,7 +558,7 @@ pub(super) fn rotate_right_strided_neon(
     h: usize,
     stride: usize,
 ) {
-    strided_inplace!(rotate_right_row_neon, t, buf, w, h, stride, 4);
+    shuffle_4bpp_inplace_strided_neon(t, buf, w, h, stride, &ROTATE_RIGHT_SHUF_NEON);
 }
 #[arcane]
 pub(super) fn copy_rotate_right_strided_neon(
@@ -562,7 +570,7 @@ pub(super) fn copy_rotate_right_strided_neon(
     ss: usize,
     ds: usize,
 ) {
-    strided_copy!(copy_rotate_right_row_neon, t, src, dst, w, h, ss, ds, 4, 4);
+    shuffle_4bpp_copy_strided_neon(t, src, dst, w, h, ss, ds, &ROTATE_RIGHT_SHUF_NEON);
 }
 #[arcane]
 pub(super) fn reverse_4bpp_strided_neon(
@@ -572,7 +580,7 @@ pub(super) fn reverse_4bpp_strided_neon(
     h: usize,
     stride: usize,
 ) {
-    strided_inplace!(reverse_4bpp_row_neon, t, buf, w, h, stride, 4);
+    shuffle_4bpp_inplace_strided_neon(t, buf, w, h, stride, &REVERSE_4BPP_SHUF_NEON);
 }
 #[arcane]
 pub(super) fn copy_reverse_4bpp_strided_neon(
@@ -584,7 +592,7 @@ pub(super) fn copy_reverse_4bpp_strided_neon(
     ss: usize,
     ds: usize,
 ) {
-    strided_copy!(copy_reverse_4bpp_row_neon, t, src, dst, w, h, ss, ds, 4, 4);
+    shuffle_4bpp_copy_strided_neon(t, src, dst, w, h, ss, ds, &REVERSE_4BPP_SHUF_NEON);
 }
 #[arcane]
 pub(super) fn fill_alpha_first_strided_neon(
@@ -594,7 +602,7 @@ pub(super) fn fill_alpha_first_strided_neon(
     h: usize,
     stride: usize,
 ) {
-    strided_inplace!(fill_alpha_first_row_neon, t, buf, w, h, stride, 4);
+    or_4bpp_inplace_strided_neon(t, buf, w, h, stride, 0x0000_00FF);
 }
 #[arcane]
 pub(super) fn gray_to_4bpp_alpha_first_strided_neon(

@@ -1,27 +1,46 @@
 use archmage::prelude::*;
 
-use super::swap_br_pixel;
-
 // ===========================================================================
-// WASM SIMD128 — rite row implementations
+// WASM SIMD128 — shared 4bpp kernels & rite row implementations
 // ===========================================================================
 
 #[rite]
-pub(super) fn swap_br_row_wasm128(_token: Wasm128Token, row: &mut [u8]) {
-    let mask = i8x16(2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15);
+fn shuffle_4bpp_inplace_row_wasm128(_token: Wasm128Token, row: &mut [u8], mask: v128) {
     let (chunks, rem) = row.as_chunks_mut::<16>();
     for chunk in chunks {
         let v = v128_load(chunk);
         v128_store(chunk, i8x16_swizzle(v, mask));
     }
-    for px in rem.as_chunks_mut::<4>().0 {
-        *px = swap_br_pixel(*px);
+    let rem_len = rem.len() & 12;
+    for px in rem[..rem_len].as_chunks_mut::<4>().0 {
+        let v = u32x4_splat(u32::from_ne_bytes(*px));
+        *px = u32x4_extract_lane::<0>(i8x16_swizzle(v, mask)).to_ne_bytes();
     }
 }
 
+#[target_feature(enable = "simd128")]
+#[inline(never)]
+fn shuffle_4bpp_inplace_strided_wasm128(
+    t: Wasm128Token,
+    buf: &mut [u8],
+    w: usize,
+    h: usize,
+    stride: usize,
+    mask: v128,
+) {
+    strided_inplace!(
+        |tok, r| shuffle_4bpp_inplace_row_wasm128(tok, r, mask),
+        t,
+        buf,
+        w,
+        h,
+        stride,
+        4
+    );
+}
+
 #[rite]
-pub(super) fn copy_swap_br_row_wasm128(_token: Wasm128Token, src: &[u8], dst: &mut [u8]) {
-    let mask = i8x16(2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15);
+fn shuffle_4bpp_copy_row_wasm128(_token: Wasm128Token, src: &[u8], dst: &mut [u8], mask: v128) {
     let n = src.len().min(dst.len());
     let (s_chunks, s_rem) = src[..n].as_chunks::<16>();
     let (d_chunks, d_rem) = dst[..n].as_chunks_mut::<16>();
@@ -29,28 +48,95 @@ pub(super) fn copy_swap_br_row_wasm128(_token: Wasm128Token, src: &[u8], dst: &m
         let v = v128_load(s);
         v128_store(d, i8x16_swizzle(v, mask));
     }
-    for (s, d) in s_rem
+    let rem_len = s_rem.len() & 12;
+    for (s, d) in s_rem[..rem_len]
         .as_chunks::<4>()
         .0
         .iter()
-        .zip(d_rem.as_chunks_mut::<4>().0.iter_mut())
+        .zip(d_rem[..rem_len].as_chunks_mut::<4>().0.iter_mut())
     {
-        *d = swap_br_pixel(*s);
+        let v = u32x4_splat(u32::from_ne_bytes(*s));
+        *d = u32x4_extract_lane::<0>(i8x16_swizzle(v, mask)).to_ne_bytes();
     }
 }
 
+#[target_feature(enable = "simd128")]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn shuffle_4bpp_copy_strided_wasm128(
+    t: Wasm128Token,
+    src: &[u8],
+    dst: &mut [u8],
+    w: usize,
+    h: usize,
+    ss: usize,
+    ds: usize,
+    mask: v128,
+) {
+    strided_copy!(
+        |tok, sr, dr| shuffle_4bpp_copy_row_wasm128(tok, sr, dr, mask),
+        t,
+        src,
+        dst,
+        w,
+        h,
+        ss,
+        ds,
+        4,
+        4
+    );
+}
+
 #[rite]
-pub(super) fn fill_alpha_row_wasm128(_token: Wasm128Token, row: &mut [u8]) {
-    let alpha = u32x4_splat(0xFF000000);
+fn or_4bpp_inplace_row_wasm128(_token: Wasm128Token, row: &mut [u8], alpha: u32) {
+    let alpha_v = u32x4_splat(alpha);
     let (chunks, rem) = row.as_chunks_mut::<16>();
     for chunk in chunks {
         let v = v128_load(chunk);
-        v128_store(chunk, v128_or(v, alpha));
+        v128_store(chunk, v128_or(v, alpha_v));
     }
-    for px in rem.as_chunks_mut::<4>().0 {
-        let v = u32::from_ne_bytes(*px);
-        *px = (v | 0xFF00_0000).to_ne_bytes();
+    let rem_len = rem.len() & 12;
+    for px in rem[..rem_len].as_chunks_mut::<4>().0 {
+        *px = (u32::from_ne_bytes(*px) | alpha).to_ne_bytes();
     }
+}
+
+#[target_feature(enable = "simd128")]
+#[inline(never)]
+fn or_4bpp_inplace_strided_wasm128(
+    t: Wasm128Token,
+    buf: &mut [u8],
+    w: usize,
+    h: usize,
+    stride: usize,
+    alpha: u32,
+) {
+    strided_inplace!(
+        |tok, r| or_4bpp_inplace_row_wasm128(tok, r, alpha),
+        t,
+        buf,
+        w,
+        h,
+        stride,
+        4
+    );
+}
+
+#[rite]
+pub(super) fn swap_br_row_wasm128(token: Wasm128Token, row: &mut [u8]) {
+    let mask = i8x16(2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15);
+    shuffle_4bpp_inplace_row_wasm128(token, row, mask);
+}
+
+#[rite]
+pub(super) fn copy_swap_br_row_wasm128(token: Wasm128Token, src: &[u8], dst: &mut [u8]) {
+    let mask = i8x16(2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15);
+    shuffle_4bpp_copy_row_wasm128(token, src, dst, mask);
+}
+
+#[rite]
+pub(super) fn fill_alpha_row_wasm128(token: Wasm128Token, row: &mut [u8]) {
+    or_4bpp_inplace_row_wasm128(token, row, 0xFF00_0000);
 }
 
 #[rite]
@@ -253,115 +339,44 @@ pub(super) fn bgra_to_rgb_row_wasm128(_token: Wasm128Token, src: &[u8], dst: &mu
 // ===========================================================================
 
 #[rite]
-pub(super) fn rotate_left_row_wasm128(_token: Wasm128Token, row: &mut [u8]) {
+pub(super) fn rotate_left_row_wasm128(token: Wasm128Token, row: &mut [u8]) {
     let mask = i8x16(1, 2, 3, 0, 5, 6, 7, 4, 9, 10, 11, 8, 13, 14, 15, 12);
-    let (chunks, rem) = row.as_chunks_mut::<16>();
-    for chunk in chunks {
-        let v = v128_load(chunk);
-        v128_store(chunk, i8x16_swizzle(v, mask));
-    }
-    for px in rem.as_chunks_mut::<4>().0 {
-        *px = [px[1], px[2], px[3], px[0]];
-    }
+    shuffle_4bpp_inplace_row_wasm128(token, row, mask);
 }
 
 #[rite]
-pub(super) fn copy_rotate_left_row_wasm128(_token: Wasm128Token, src: &[u8], dst: &mut [u8]) {
+pub(super) fn copy_rotate_left_row_wasm128(token: Wasm128Token, src: &[u8], dst: &mut [u8]) {
     let mask = i8x16(1, 2, 3, 0, 5, 6, 7, 4, 9, 10, 11, 8, 13, 14, 15, 12);
-    let n = src.len().min(dst.len());
-    let (s_chunks, s_rem) = src[..n].as_chunks::<16>();
-    let (d_chunks, d_rem) = dst[..n].as_chunks_mut::<16>();
-    for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
-        let v = v128_load(s);
-        v128_store(d, i8x16_swizzle(v, mask));
-    }
-    for (s, d) in s_rem
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .zip(d_rem.as_chunks_mut::<4>().0.iter_mut())
-    {
-        *d = [s[1], s[2], s[3], s[0]];
-    }
+    shuffle_4bpp_copy_row_wasm128(token, src, dst, mask);
 }
 
 #[rite]
-pub(super) fn rotate_right_row_wasm128(_token: Wasm128Token, row: &mut [u8]) {
+pub(super) fn rotate_right_row_wasm128(token: Wasm128Token, row: &mut [u8]) {
     let mask = i8x16(3, 0, 1, 2, 7, 4, 5, 6, 11, 8, 9, 10, 15, 12, 13, 14);
-    let (chunks, rem) = row.as_chunks_mut::<16>();
-    for chunk in chunks {
-        let v = v128_load(chunk);
-        v128_store(chunk, i8x16_swizzle(v, mask));
-    }
-    for px in rem.as_chunks_mut::<4>().0 {
-        *px = [px[3], px[0], px[1], px[2]];
-    }
+    shuffle_4bpp_inplace_row_wasm128(token, row, mask);
 }
 
 #[rite]
-pub(super) fn copy_rotate_right_row_wasm128(_token: Wasm128Token, src: &[u8], dst: &mut [u8]) {
+pub(super) fn copy_rotate_right_row_wasm128(token: Wasm128Token, src: &[u8], dst: &mut [u8]) {
     let mask = i8x16(3, 0, 1, 2, 7, 4, 5, 6, 11, 8, 9, 10, 15, 12, 13, 14);
-    let n = src.len().min(dst.len());
-    let (s_chunks, s_rem) = src[..n].as_chunks::<16>();
-    let (d_chunks, d_rem) = dst[..n].as_chunks_mut::<16>();
-    for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
-        let v = v128_load(s);
-        v128_store(d, i8x16_swizzle(v, mask));
-    }
-    for (s, d) in s_rem
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .zip(d_rem.as_chunks_mut::<4>().0.iter_mut())
-    {
-        *d = [s[3], s[0], s[1], s[2]];
-    }
+    shuffle_4bpp_copy_row_wasm128(token, src, dst, mask);
 }
 
 #[rite]
-pub(super) fn reverse_4bpp_row_wasm128(_token: Wasm128Token, row: &mut [u8]) {
+pub(super) fn reverse_4bpp_row_wasm128(token: Wasm128Token, row: &mut [u8]) {
     let mask = i8x16(3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12);
-    let (chunks, rem) = row.as_chunks_mut::<16>();
-    for chunk in chunks {
-        let v = v128_load(chunk);
-        v128_store(chunk, i8x16_swizzle(v, mask));
-    }
-    for px in rem.as_chunks_mut::<4>().0 {
-        *px = u32::from_ne_bytes(*px).swap_bytes().to_ne_bytes();
-    }
+    shuffle_4bpp_inplace_row_wasm128(token, row, mask);
 }
 
 #[rite]
-pub(super) fn copy_reverse_4bpp_row_wasm128(_token: Wasm128Token, src: &[u8], dst: &mut [u8]) {
+pub(super) fn copy_reverse_4bpp_row_wasm128(token: Wasm128Token, src: &[u8], dst: &mut [u8]) {
     let mask = i8x16(3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12);
-    let n = src.len().min(dst.len());
-    let (s_chunks, s_rem) = src[..n].as_chunks::<16>();
-    let (d_chunks, d_rem) = dst[..n].as_chunks_mut::<16>();
-    for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
-        let v = v128_load(s);
-        v128_store(d, i8x16_swizzle(v, mask));
-    }
-    for (s, d) in s_rem
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .zip(d_rem.as_chunks_mut::<4>().0.iter_mut())
-    {
-        *d = u32::from_ne_bytes(*s).swap_bytes().to_ne_bytes();
-    }
+    shuffle_4bpp_copy_row_wasm128(token, src, dst, mask);
 }
 
 #[rite]
-pub(super) fn fill_alpha_first_row_wasm128(_token: Wasm128Token, row: &mut [u8]) {
-    let alpha = u32x4_splat(0x000000FF);
-    let (chunks, rem) = row.as_chunks_mut::<16>();
-    for chunk in chunks {
-        let v = v128_load(chunk);
-        v128_store(chunk, v128_or(v, alpha));
-    }
-    for px in rem.as_chunks_mut::<4>().0 {
-        px[0] = 0xFF;
-    }
+pub(super) fn fill_alpha_first_row_wasm128(token: Wasm128Token, row: &mut [u8]) {
+    or_4bpp_inplace_row_wasm128(token, row, 0x0000_00FF);
 }
 
 #[rite]
@@ -629,7 +644,8 @@ pub(super) fn swap_br_strided_wasm128(
     h: usize,
     stride: usize,
 ) {
-    strided_inplace!(swap_br_row_wasm128, t, buf, w, h, stride, 4);
+    let mask = i8x16(2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15);
+    shuffle_4bpp_inplace_strided_wasm128(t, buf, w, h, stride, mask);
 }
 #[arcane]
 pub(super) fn copy_swap_br_strided_wasm128(
@@ -641,7 +657,8 @@ pub(super) fn copy_swap_br_strided_wasm128(
     ss: usize,
     ds: usize,
 ) {
-    strided_copy!(copy_swap_br_row_wasm128, t, src, dst, w, h, ss, ds, 4, 4);
+    let mask = i8x16(2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15);
+    shuffle_4bpp_copy_strided_wasm128(t, src, dst, w, h, ss, ds, mask);
 }
 #[arcane]
 pub(super) fn fill_alpha_strided_wasm128(
@@ -651,7 +668,7 @@ pub(super) fn fill_alpha_strided_wasm128(
     h: usize,
     stride: usize,
 ) {
-    strided_inplace!(fill_alpha_row_wasm128, t, buf, w, h, stride, 4);
+    or_4bpp_inplace_strided_wasm128(t, buf, w, h, stride, 0xFF00_0000);
 }
 #[arcane]
 pub(super) fn rgb_to_bgra_strided_wasm128(
@@ -766,7 +783,8 @@ pub(super) fn rotate_left_strided_wasm128(
     h: usize,
     stride: usize,
 ) {
-    strided_inplace!(rotate_left_row_wasm128, t, buf, w, h, stride, 4);
+    let mask = i8x16(1, 2, 3, 0, 5, 6, 7, 4, 9, 10, 11, 8, 13, 14, 15, 12);
+    shuffle_4bpp_inplace_strided_wasm128(t, buf, w, h, stride, mask);
 }
 #[arcane]
 pub(super) fn copy_rotate_left_strided_wasm128(
@@ -778,18 +796,8 @@ pub(super) fn copy_rotate_left_strided_wasm128(
     ss: usize,
     ds: usize,
 ) {
-    strided_copy!(
-        copy_rotate_left_row_wasm128,
-        t,
-        src,
-        dst,
-        w,
-        h,
-        ss,
-        ds,
-        4,
-        4
-    );
+    let mask = i8x16(1, 2, 3, 0, 5, 6, 7, 4, 9, 10, 11, 8, 13, 14, 15, 12);
+    shuffle_4bpp_copy_strided_wasm128(t, src, dst, w, h, ss, ds, mask);
 }
 #[arcane]
 pub(super) fn rotate_right_strided_wasm128(
@@ -799,7 +807,8 @@ pub(super) fn rotate_right_strided_wasm128(
     h: usize,
     stride: usize,
 ) {
-    strided_inplace!(rotate_right_row_wasm128, t, buf, w, h, stride, 4);
+    let mask = i8x16(3, 0, 1, 2, 7, 4, 5, 6, 11, 8, 9, 10, 15, 12, 13, 14);
+    shuffle_4bpp_inplace_strided_wasm128(t, buf, w, h, stride, mask);
 }
 #[arcane]
 pub(super) fn copy_rotate_right_strided_wasm128(
@@ -811,18 +820,8 @@ pub(super) fn copy_rotate_right_strided_wasm128(
     ss: usize,
     ds: usize,
 ) {
-    strided_copy!(
-        copy_rotate_right_row_wasm128,
-        t,
-        src,
-        dst,
-        w,
-        h,
-        ss,
-        ds,
-        4,
-        4
-    );
+    let mask = i8x16(3, 0, 1, 2, 7, 4, 5, 6, 11, 8, 9, 10, 15, 12, 13, 14);
+    shuffle_4bpp_copy_strided_wasm128(t, src, dst, w, h, ss, ds, mask);
 }
 #[arcane]
 pub(super) fn reverse_4bpp_strided_wasm128(
@@ -832,7 +831,8 @@ pub(super) fn reverse_4bpp_strided_wasm128(
     h: usize,
     stride: usize,
 ) {
-    strided_inplace!(reverse_4bpp_row_wasm128, t, buf, w, h, stride, 4);
+    let mask = i8x16(3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12);
+    shuffle_4bpp_inplace_strided_wasm128(t, buf, w, h, stride, mask);
 }
 #[arcane]
 pub(super) fn copy_reverse_4bpp_strided_wasm128(
@@ -844,18 +844,8 @@ pub(super) fn copy_reverse_4bpp_strided_wasm128(
     ss: usize,
     ds: usize,
 ) {
-    strided_copy!(
-        copy_reverse_4bpp_row_wasm128,
-        t,
-        src,
-        dst,
-        w,
-        h,
-        ss,
-        ds,
-        4,
-        4
-    );
+    let mask = i8x16(3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12);
+    shuffle_4bpp_copy_strided_wasm128(t, src, dst, w, h, ss, ds, mask);
 }
 #[arcane]
 pub(super) fn fill_alpha_first_strided_wasm128(
@@ -865,7 +855,7 @@ pub(super) fn fill_alpha_first_strided_wasm128(
     h: usize,
     stride: usize,
 ) {
-    strided_inplace!(fill_alpha_first_row_wasm128, t, buf, w, h, stride, 4);
+    or_4bpp_inplace_strided_wasm128(t, buf, w, h, stride, 0x0000_00FF);
 }
 #[arcane]
 pub(super) fn rgb_to_argb_strided_wasm128(

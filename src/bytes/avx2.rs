@@ -1,7 +1,5 @@
 use archmage::prelude::*;
 
-use super::swap_br_pixel;
-
 // ===========================================================================
 // SIMD constants
 // ===========================================================================
@@ -137,60 +135,153 @@ const GA_EXPAND_ALPHA_FIRST_MASK_AVX: [i8; 32] = [
 // ===========================================================================
 
 #[rite]
-pub(super) fn swap_br_row_v3(_token: X64V3Token, row: &mut [u8]) {
-    let mask = _mm256_loadu_si256(&BR_SHUF_MASK_AVX);
+fn shuffle_4bpp_inplace_row_v3(_token: X64V3Token, row: &mut [u8], shuf_tbl: &[i8; 32]) {
+    let mask = _mm256_loadu_si256(shuf_tbl);
     let (chunks, rem) = row.as_chunks_mut::<32>();
     for chunk in chunks {
         let v = _mm256_loadu_si256(chunk);
-        let shuffled = _mm256_shuffle_epi8(v, mask);
-        _mm256_storeu_si256(chunk, shuffled);
+        _mm256_storeu_si256(chunk, _mm256_shuffle_epi8(v, mask));
     }
-    let rem_px = rem.as_chunks_mut::<4>().0;
-    #[expect(
-        clippy::needless_range_loop,
-        reason = "index counter exposes <8 bound to ScalarEvolution for branchless masked tail"
-    )]
-    for j in 0..rem_px.len() {
-        rem_px[j] = swap_br_pixel(rem_px[j]);
+    let mask128 = _mm256_castsi256_si128(mask);
+    for px in rem.as_chunks_mut::<4>().0 {
+        let v = _mm_cvtsi32_si128(i32::from_ne_bytes(*px));
+        *px = _mm_cvtsi128_si32(_mm_shuffle_epi8(v, mask128)).to_ne_bytes();
     }
 }
 
+#[arcane]
+fn shuffle_4bpp_inplace_v3(token: X64V3Token, row: &mut [u8], shuf_tbl: &[i8; 32]) {
+    shuffle_4bpp_inplace_row_v3(token, row, shuf_tbl);
+}
+
+#[arcane]
+fn shuffle_4bpp_inplace_strided_v3(
+    t: X64V3Token,
+    buf: &mut [u8],
+    w: usize,
+    h: usize,
+    stride: usize,
+    shuf_tbl: &[i8; 32],
+) {
+    strided_inplace!(
+        |tok, r| shuffle_4bpp_inplace_row_v3(tok, r, shuf_tbl),
+        t,
+        buf,
+        w,
+        h,
+        stride,
+        4
+    );
+}
+
 #[rite]
-pub(super) fn copy_swap_br_row_v3(_token: X64V3Token, src: &[u8], dst: &mut [u8]) {
-    let mask = _mm256_loadu_si256(&BR_SHUF_MASK_AVX);
+fn shuffle_4bpp_copy_row_v3(_token: X64V3Token, src: &[u8], dst: &mut [u8], shuf_tbl: &[i8; 32]) {
+    let mask = _mm256_loadu_si256(shuf_tbl);
     let n = src.len().min(dst.len());
-    let (s_chunks, s_rem) = src[..n].as_chunks::<32>();
-    let (d_chunks, d_rem) = dst[..n].as_chunks_mut::<32>();
+    let (s128, s_mid) = src[..n].as_chunks::<128>();
+    let (d128, d_mid) = dst[..n].as_chunks_mut::<128>();
+    for (s, d) in s128.iter().zip(d128.iter_mut()) {
+        let [s0, s1, s2, s3] = s.as_chunks::<32>().0 else {
+            unreachable!()
+        };
+        let [d0, d1, d2, d3] = d.as_chunks_mut::<32>().0 else {
+            unreachable!()
+        };
+        let v0 = _mm256_shuffle_epi8(_mm256_loadu_si256(s0), mask);
+        let v1 = _mm256_shuffle_epi8(_mm256_loadu_si256(s1), mask);
+        let v2 = _mm256_shuffle_epi8(_mm256_loadu_si256(s2), mask);
+        let v3 = _mm256_shuffle_epi8(_mm256_loadu_si256(s3), mask);
+        _mm256_storeu_si256(d0, v0);
+        _mm256_storeu_si256(d1, v1);
+        _mm256_storeu_si256(d2, v2);
+        _mm256_storeu_si256(d3, v3);
+    }
+    let (s_chunks, s_rem) = s_mid.as_chunks::<32>();
+    let (d_chunks, d_rem) = d_mid.as_chunks_mut::<32>();
     for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
         let v = _mm256_loadu_si256(s);
-        let shuffled = _mm256_shuffle_epi8(v, mask);
-        _mm256_storeu_si256(d, shuffled);
+        _mm256_storeu_si256(d, _mm256_shuffle_epi8(v, mask));
     }
-    let s_px = s_rem.as_chunks::<4>().0;
-    let d_px = d_rem.as_chunks_mut::<4>().0;
-    for (s, d) in s_px.iter().zip(d_px.iter_mut()) {
-        *d = swap_br_pixel(*s);
+    let mask128 = _mm256_castsi256_si128(mask);
+    for (s, d) in s_rem
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(d_rem.as_chunks_mut::<4>().0.iter_mut())
+    {
+        let v = _mm_cvtsi32_si128(i32::from_ne_bytes(*s));
+        *d = _mm_cvtsi128_si32(_mm_shuffle_epi8(v, mask128)).to_ne_bytes();
     }
 }
 
+#[arcane]
+fn shuffle_4bpp_copy_v3(token: X64V3Token, src: &[u8], dst: &mut [u8], shuf_tbl: &[i8; 32]) {
+    shuffle_4bpp_copy_row_v3(token, src, dst, shuf_tbl);
+}
+
+#[arcane]
+#[allow(clippy::too_many_arguments)]
+fn shuffle_4bpp_copy_strided_v3(
+    t: X64V3Token,
+    src: &[u8],
+    dst: &mut [u8],
+    w: usize,
+    h: usize,
+    ss: usize,
+    ds: usize,
+    shuf_tbl: &[i8; 32],
+) {
+    strided_copy!(
+        |tok, sr, dr| shuffle_4bpp_copy_row_v3(tok, sr, dr, shuf_tbl),
+        t,
+        src,
+        dst,
+        w,
+        h,
+        ss,
+        ds,
+        4,
+        4
+    );
+}
+
 #[rite]
-pub(super) fn fill_alpha_row_v3(_token: X64V3Token, row: &mut [u8]) {
-    let alpha = _mm256_loadu_si256(&ALPHA_FF_MASK_AVX);
+fn or_4bpp_inplace_row_v3(_token: X64V3Token, row: &mut [u8], or_tbl: &[i8; 32]) {
+    let alpha = _mm256_loadu_si256(or_tbl);
     let (chunks, rem) = row.as_chunks_mut::<32>();
     for chunk in chunks {
         let v = _mm256_loadu_si256(chunk);
-        let result = _mm256_or_si256(v, alpha);
-        _mm256_storeu_si256(chunk, result);
+        _mm256_storeu_si256(chunk, _mm256_or_si256(v, alpha));
     }
-    let rem_px = rem.as_chunks_mut::<4>().0;
-    #[expect(
-        clippy::needless_range_loop,
-        reason = "index counter exposes <8 bound to ScalarEvolution for branchless masked tail"
-    )]
-    for j in 0..rem_px.len() {
-        let v = u32::from_ne_bytes(rem_px[j]);
-        rem_px[j] = (v | 0xFF00_0000).to_ne_bytes();
+    let alpha32 = _mm_cvtsi128_si32(_mm256_castsi256_si128(alpha)) as u32;
+    for px in rem.as_chunks_mut::<4>().0 {
+        *px = (u32::from_ne_bytes(*px) | alpha32).to_ne_bytes();
     }
+}
+
+#[arcane]
+fn or_4bpp_inplace_v3(token: X64V3Token, row: &mut [u8], or_tbl: &[i8; 32]) {
+    or_4bpp_inplace_row_v3(token, row, or_tbl);
+}
+
+#[arcane]
+fn or_4bpp_inplace_strided_v3(
+    t: X64V3Token,
+    buf: &mut [u8],
+    w: usize,
+    h: usize,
+    stride: usize,
+    or_tbl: &[i8; 32],
+) {
+    strided_inplace!(
+        |tok, r| or_4bpp_inplace_row_v3(tok, r, or_tbl),
+        t,
+        buf,
+        w,
+        h,
+        stride,
+        4
+    );
 }
 
 #[rite]
@@ -459,138 +550,8 @@ pub(super) fn bgra_to_rgb_row_v3(_token: X64V3Token, src: &[u8], dst: &mut [u8])
 }
 
 // ===========================================================================
-// x86-64 AVX2 — ARGB/XRGB rite row implementations
+// x86-64 AVX2 — ARGB/XRGB rite row implementations (3↔4 and gray)
 // ===========================================================================
-
-#[rite]
-pub(super) fn rotate_left_row_v3(_token: X64V3Token, row: &mut [u8]) {
-    let mask = _mm256_loadu_si256(&ROTATE_LEFT_SHUF_AVX);
-    let (chunks, rem) = row.as_chunks_mut::<32>();
-    for chunk in chunks {
-        let v = _mm256_loadu_si256(chunk);
-        let shuffled = _mm256_shuffle_epi8(v, mask);
-        _mm256_storeu_si256(chunk, shuffled);
-    }
-    let rem_px = rem.as_chunks_mut::<4>().0;
-    #[expect(
-        clippy::needless_range_loop,
-        reason = "index counter exposes <8 bound to ScalarEvolution for branchless masked tail"
-    )]
-    for j in 0..rem_px.len() {
-        rem_px[j] = u32::from_le_bytes(rem_px[j]).rotate_right(8).to_le_bytes();
-    }
-}
-
-#[rite]
-pub(super) fn copy_rotate_left_row_v3(_token: X64V3Token, src: &[u8], dst: &mut [u8]) {
-    let mask = _mm256_loadu_si256(&ROTATE_LEFT_SHUF_AVX);
-    let n = src.len().min(dst.len());
-    let (s_chunks, s_rem) = src[..n].as_chunks::<32>();
-    let (d_chunks, d_rem) = dst[..n].as_chunks_mut::<32>();
-    for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
-        let v = _mm256_loadu_si256(s);
-        let shuffled = _mm256_shuffle_epi8(v, mask);
-        _mm256_storeu_si256(d, shuffled);
-    }
-    let s_px = s_rem.as_chunks::<4>().0;
-    let d_px = d_rem.as_chunks_mut::<4>().0;
-    for (s, d) in s_px.iter().zip(d_px.iter_mut()) {
-        *d = u32::from_le_bytes(*s).rotate_right(8).to_le_bytes();
-    }
-}
-
-#[rite]
-pub(super) fn rotate_right_row_v3(_token: X64V3Token, row: &mut [u8]) {
-    let mask = _mm256_loadu_si256(&ROTATE_RIGHT_SHUF_AVX);
-    let (chunks, rem) = row.as_chunks_mut::<32>();
-    for chunk in chunks {
-        let v = _mm256_loadu_si256(chunk);
-        let shuffled = _mm256_shuffle_epi8(v, mask);
-        _mm256_storeu_si256(chunk, shuffled);
-    }
-    let rem_px = rem.as_chunks_mut::<4>().0;
-    #[expect(
-        clippy::needless_range_loop,
-        reason = "index counter exposes <8 bound to ScalarEvolution for branchless masked tail"
-    )]
-    for j in 0..rem_px.len() {
-        rem_px[j] = u32::from_le_bytes(rem_px[j]).rotate_left(8).to_le_bytes();
-    }
-}
-
-#[rite]
-pub(super) fn copy_rotate_right_row_v3(_token: X64V3Token, src: &[u8], dst: &mut [u8]) {
-    let mask = _mm256_loadu_si256(&ROTATE_RIGHT_SHUF_AVX);
-    let n = src.len().min(dst.len());
-    let (s_chunks, s_rem) = src[..n].as_chunks::<32>();
-    let (d_chunks, d_rem) = dst[..n].as_chunks_mut::<32>();
-    for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
-        let v = _mm256_loadu_si256(s);
-        let shuffled = _mm256_shuffle_epi8(v, mask);
-        _mm256_storeu_si256(d, shuffled);
-    }
-    let s_px = s_rem.as_chunks::<4>().0;
-    let d_px = d_rem.as_chunks_mut::<4>().0;
-    for (s, d) in s_px.iter().zip(d_px.iter_mut()) {
-        *d = u32::from_le_bytes(*s).rotate_left(8).to_le_bytes();
-    }
-}
-
-#[rite]
-pub(super) fn reverse_4bpp_row_v3(_token: X64V3Token, row: &mut [u8]) {
-    let mask = _mm256_loadu_si256(&REVERSE_4BPP_SHUF_AVX);
-    let (chunks, rem) = row.as_chunks_mut::<32>();
-    for chunk in chunks {
-        let v = _mm256_loadu_si256(chunk);
-        let shuffled = _mm256_shuffle_epi8(v, mask);
-        _mm256_storeu_si256(chunk, shuffled);
-    }
-    let rem_px = rem.as_chunks_mut::<4>().0;
-    #[expect(
-        clippy::needless_range_loop,
-        reason = "index counter exposes <8 bound to ScalarEvolution for branchless masked tail"
-    )]
-    for j in 0..rem_px.len() {
-        rem_px[j] = u32::from_ne_bytes(rem_px[j]).swap_bytes().to_ne_bytes();
-    }
-}
-
-#[rite]
-pub(super) fn copy_reverse_4bpp_row_v3(_token: X64V3Token, src: &[u8], dst: &mut [u8]) {
-    let mask = _mm256_loadu_si256(&REVERSE_4BPP_SHUF_AVX);
-    let n = src.len().min(dst.len());
-    let (s_chunks, s_rem) = src[..n].as_chunks::<32>();
-    let (d_chunks, d_rem) = dst[..n].as_chunks_mut::<32>();
-    for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
-        let v = _mm256_loadu_si256(s);
-        let shuffled = _mm256_shuffle_epi8(v, mask);
-        _mm256_storeu_si256(d, shuffled);
-    }
-    let s_px = s_rem.as_chunks::<4>().0;
-    let d_px = d_rem.as_chunks_mut::<4>().0;
-    for (s, d) in s_px.iter().zip(d_px.iter_mut()) {
-        *d = u32::from_ne_bytes(*s).swap_bytes().to_ne_bytes();
-    }
-}
-
-#[rite]
-pub(super) fn fill_alpha_first_row_v3(_token: X64V3Token, row: &mut [u8]) {
-    let alpha = _mm256_loadu_si256(&ALPHA_FIRST_MASK_AVX);
-    let (chunks, rem) = row.as_chunks_mut::<32>();
-    for chunk in chunks {
-        let v = _mm256_loadu_si256(chunk);
-        let result = _mm256_or_si256(v, alpha);
-        _mm256_storeu_si256(chunk, result);
-    }
-    let rem_px = rem.as_chunks_mut::<4>().0;
-    #[expect(
-        clippy::needless_range_loop,
-        reason = "index counter exposes <8 bound to ScalarEvolution for branchless masked tail"
-    )]
-    for j in 0..rem_px.len() {
-        rem_px[j][0] = 0xFF;
-    }
-}
 
 #[rite]
 pub(super) fn rgb_to_argb_row_v3(token: X64V3Token, src: &[u8], dst: &mut [u8]) {
@@ -739,17 +700,17 @@ pub(super) fn gray_alpha_to_4bpp_alpha_first_row_v3(
 // x86-64 arcane contiguous wrappers
 // ===========================================================================
 
-#[arcane]
+#[inline(always)]
 pub(super) fn swap_br_impl_v3(t: X64V3Token, b: &mut [u8]) {
-    swap_br_row_v3(t, b);
+    shuffle_4bpp_inplace_v3(t, b, &BR_SHUF_MASK_AVX);
 }
-#[arcane]
+#[inline(always)]
 pub(super) fn copy_swap_br_impl_v3(t: X64V3Token, s: &[u8], d: &mut [u8]) {
-    copy_swap_br_row_v3(t, s, d);
+    shuffle_4bpp_copy_v3(t, s, d, &BR_SHUF_MASK_AVX);
 }
-#[arcane]
+#[inline(always)]
 pub(super) fn fill_alpha_impl_v3(t: X64V3Token, b: &mut [u8]) {
-    fill_alpha_row_v3(t, b);
+    or_4bpp_inplace_v3(t, b, &ALPHA_FF_MASK_AVX);
 }
 #[arcane]
 pub(super) fn rgb_to_bgra_impl_v3(t: X64V3Token, s: &[u8], d: &mut [u8]) {
@@ -783,33 +744,33 @@ pub(super) fn rgba_to_rgb_impl_v3(t: X64V3Token, s: &[u8], d: &mut [u8]) {
 pub(super) fn bgra_to_rgb_impl_v3(t: X64V3Token, s: &[u8], d: &mut [u8]) {
     bgra_to_rgb_row_v3(t, s, d);
 }
-#[arcane]
+#[inline(always)]
 pub(super) fn rotate_left_impl_v3(t: X64V3Token, b: &mut [u8]) {
-    rotate_left_row_v3(t, b);
+    shuffle_4bpp_inplace_v3(t, b, &ROTATE_LEFT_SHUF_AVX);
 }
-#[arcane]
+#[inline(always)]
 pub(super) fn copy_rotate_left_impl_v3(t: X64V3Token, s: &[u8], d: &mut [u8]) {
-    copy_rotate_left_row_v3(t, s, d);
+    shuffle_4bpp_copy_v3(t, s, d, &ROTATE_LEFT_SHUF_AVX);
 }
-#[arcane]
+#[inline(always)]
 pub(super) fn rotate_right_impl_v3(t: X64V3Token, b: &mut [u8]) {
-    rotate_right_row_v3(t, b);
+    shuffle_4bpp_inplace_v3(t, b, &ROTATE_RIGHT_SHUF_AVX);
 }
-#[arcane]
+#[inline(always)]
 pub(super) fn copy_rotate_right_impl_v3(t: X64V3Token, s: &[u8], d: &mut [u8]) {
-    copy_rotate_right_row_v3(t, s, d);
+    shuffle_4bpp_copy_v3(t, s, d, &ROTATE_RIGHT_SHUF_AVX);
 }
-#[arcane]
+#[inline(always)]
 pub(super) fn reverse_4bpp_impl_v3(t: X64V3Token, b: &mut [u8]) {
-    reverse_4bpp_row_v3(t, b);
+    shuffle_4bpp_inplace_v3(t, b, &REVERSE_4BPP_SHUF_AVX);
 }
-#[arcane]
+#[inline(always)]
 pub(super) fn copy_reverse_4bpp_impl_v3(t: X64V3Token, s: &[u8], d: &mut [u8]) {
-    copy_reverse_4bpp_row_v3(t, s, d);
+    shuffle_4bpp_copy_v3(t, s, d, &REVERSE_4BPP_SHUF_AVX);
 }
-#[arcane]
+#[inline(always)]
 pub(super) fn fill_alpha_first_impl_v3(t: X64V3Token, b: &mut [u8]) {
-    fill_alpha_first_row_v3(t, b);
+    or_4bpp_inplace_v3(t, b, &ALPHA_FIRST_MASK_AVX);
 }
 #[arcane]
 pub(super) fn rgb_to_argb_impl_v3(t: X64V3Token, s: &[u8], d: &mut [u8]) {
@@ -840,11 +801,11 @@ pub(super) fn gray_alpha_to_4bpp_alpha_first_impl_v3(t: X64V3Token, s: &[u8], d:
 // x86-64 arcane strided wrappers
 // ===========================================================================
 
-#[arcane]
+#[inline(always)]
 pub(super) fn swap_br_strided_v3(t: X64V3Token, buf: &mut [u8], w: usize, h: usize, stride: usize) {
-    strided_inplace!(swap_br_row_v3, t, buf, w, h, stride, 4);
+    shuffle_4bpp_inplace_strided_v3(t, buf, w, h, stride, &BR_SHUF_MASK_AVX);
 }
-#[arcane]
+#[inline(always)]
 pub(super) fn copy_swap_br_strided_v3(
     t: X64V3Token,
     src: &[u8],
@@ -854,9 +815,9 @@ pub(super) fn copy_swap_br_strided_v3(
     ss: usize,
     ds: usize,
 ) {
-    strided_copy!(copy_swap_br_row_v3, t, src, dst, w, h, ss, ds, 4, 4);
+    shuffle_4bpp_copy_strided_v3(t, src, dst, w, h, ss, ds, &BR_SHUF_MASK_AVX);
 }
-#[arcane]
+#[inline(always)]
 pub(super) fn fill_alpha_strided_v3(
     t: X64V3Token,
     buf: &mut [u8],
@@ -864,7 +825,7 @@ pub(super) fn fill_alpha_strided_v3(
     h: usize,
     stride: usize,
 ) {
-    strided_inplace!(fill_alpha_row_v3, t, buf, w, h, stride, 4);
+    or_4bpp_inplace_strided_v3(t, buf, w, h, stride, &ALPHA_FF_MASK_AVX);
 }
 #[arcane]
 pub(super) fn rgb_to_bgra_strided_v3(
@@ -965,7 +926,7 @@ pub(super) fn bgra_to_rgb_strided_v3(
 // x86-64 ARGB/XRGB arcane strided wrappers
 // ===========================================================================
 
-#[arcane]
+#[inline(always)]
 pub(super) fn rotate_left_strided_v3(
     t: X64V3Token,
     buf: &mut [u8],
@@ -973,9 +934,9 @@ pub(super) fn rotate_left_strided_v3(
     h: usize,
     stride: usize,
 ) {
-    strided_inplace!(rotate_left_row_v3, t, buf, w, h, stride, 4);
+    shuffle_4bpp_inplace_strided_v3(t, buf, w, h, stride, &ROTATE_LEFT_SHUF_AVX);
 }
-#[arcane]
+#[inline(always)]
 pub(super) fn copy_rotate_left_strided_v3(
     t: X64V3Token,
     src: &[u8],
@@ -985,9 +946,9 @@ pub(super) fn copy_rotate_left_strided_v3(
     ss: usize,
     ds: usize,
 ) {
-    strided_copy!(copy_rotate_left_row_v3, t, src, dst, w, h, ss, ds, 4, 4);
+    shuffle_4bpp_copy_strided_v3(t, src, dst, w, h, ss, ds, &ROTATE_LEFT_SHUF_AVX);
 }
-#[arcane]
+#[inline(always)]
 pub(super) fn rotate_right_strided_v3(
     t: X64V3Token,
     buf: &mut [u8],
@@ -995,9 +956,9 @@ pub(super) fn rotate_right_strided_v3(
     h: usize,
     stride: usize,
 ) {
-    strided_inplace!(rotate_right_row_v3, t, buf, w, h, stride, 4);
+    shuffle_4bpp_inplace_strided_v3(t, buf, w, h, stride, &ROTATE_RIGHT_SHUF_AVX);
 }
-#[arcane]
+#[inline(always)]
 pub(super) fn copy_rotate_right_strided_v3(
     t: X64V3Token,
     src: &[u8],
@@ -1007,9 +968,9 @@ pub(super) fn copy_rotate_right_strided_v3(
     ss: usize,
     ds: usize,
 ) {
-    strided_copy!(copy_rotate_right_row_v3, t, src, dst, w, h, ss, ds, 4, 4);
+    shuffle_4bpp_copy_strided_v3(t, src, dst, w, h, ss, ds, &ROTATE_RIGHT_SHUF_AVX);
 }
-#[arcane]
+#[inline(always)]
 pub(super) fn reverse_4bpp_strided_v3(
     t: X64V3Token,
     buf: &mut [u8],
@@ -1017,9 +978,9 @@ pub(super) fn reverse_4bpp_strided_v3(
     h: usize,
     stride: usize,
 ) {
-    strided_inplace!(reverse_4bpp_row_v3, t, buf, w, h, stride, 4);
+    shuffle_4bpp_inplace_strided_v3(t, buf, w, h, stride, &REVERSE_4BPP_SHUF_AVX);
 }
-#[arcane]
+#[inline(always)]
 pub(super) fn copy_reverse_4bpp_strided_v3(
     t: X64V3Token,
     src: &[u8],
@@ -1029,9 +990,9 @@ pub(super) fn copy_reverse_4bpp_strided_v3(
     ss: usize,
     ds: usize,
 ) {
-    strided_copy!(copy_reverse_4bpp_row_v3, t, src, dst, w, h, ss, ds, 4, 4);
+    shuffle_4bpp_copy_strided_v3(t, src, dst, w, h, ss, ds, &REVERSE_4BPP_SHUF_AVX);
 }
-#[arcane]
+#[inline(always)]
 pub(super) fn fill_alpha_first_strided_v3(
     t: X64V3Token,
     buf: &mut [u8],
@@ -1039,7 +1000,7 @@ pub(super) fn fill_alpha_first_strided_v3(
     h: usize,
     stride: usize,
 ) {
-    strided_inplace!(fill_alpha_first_row_v3, t, buf, w, h, stride, 4);
+    or_4bpp_inplace_strided_v3(t, buf, w, h, stride, &ALPHA_FIRST_MASK_AVX);
 }
 #[arcane]
 pub(super) fn rgb_to_argb_strided_v3(
