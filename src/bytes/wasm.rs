@@ -221,16 +221,29 @@ fn expand_rgb_3to4_row_wasm128(
             expand_rgb_3to4_16_wasm128(token, sl, dl, shuf, shuf_hi4, alpha);
         }
     } else {
-        for (s, d) in src[..npx * 3]
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .zip(dst[..npx * 4].as_chunks_mut::<4>().0.iter_mut())
-            .take(15)
-        {
-            let px3 = s[0] as u32 | ((s[1] as u32) << 8) | ((s[2] as u32) << 16);
-            let out = v128_or(i8x16_swizzle(u32x4_splat(px3), shuf), alpha);
-            *d = u32x4_extract_lane::<0>(out).to_le_bytes();
+        let src = &src[..npx * 3];
+        let dst = &mut dst[..npx * 4];
+        let (mut is, mut id) = (0, 0);
+        while let (Some(s), Some(d)) = (
+            src.get(is..).and_then(|r| r.first_chunk::<16>()),
+            dst.get_mut(id..).and_then(|r| r.first_chunk_mut::<16>()),
+        ) {
+            v128_store(d, v128_or(i8x16_swizzle(v128_load(s), shuf), alpha));
+            is += 12;
+            id += 16;
+        }
+        if let (Some(sr), Some(dr)) = (src.get(is..), dst.get_mut(id..)) {
+            for (s, d) in sr
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .zip(dr.as_chunks_mut::<4>().0.iter_mut())
+                .take(5)
+            {
+                let px3 = s[0] as u32 | ((s[1] as u32) << 8) | ((s[2] as u32) << 16);
+                let out = v128_or(i8x16_swizzle(u32x4_splat(px3), shuf), alpha);
+                *d = u32x4_extract_lane::<0>(out).to_le_bytes();
+            }
         }
     }
 }
@@ -314,12 +327,19 @@ fn strip_4to3_row_wasm128(token: Wasm128Token, src: &[u8], dst: &mut [u8], mask:
             strip_4to3_16_wasm128(token, sl, dl, mask);
         }
     } else {
-        for (s, d) in src[..npx * 4]
+        let (s16, s_rem) = src[..npx * 4].as_chunks::<16>();
+        let (d12, d_rem) = dst[..npx * 3].as_chunks_mut::<12>();
+        for (s, d) in s16.iter().zip(d12.iter_mut()) {
+            let r = i8x16_swizzle(v128_load(s), mask);
+            d[0..8].copy_from_slice(&u64x2_extract_lane::<0>(r).to_le_bytes());
+            d[8..12].copy_from_slice(&u32x4_extract_lane::<2>(r).to_le_bytes());
+        }
+        for (s, d) in s_rem
             .as_chunks::<4>()
             .0
             .iter()
-            .zip(dst[..npx * 3].as_chunks_mut::<3>().0.iter_mut())
-            .take(15)
+            .zip(d_rem.as_chunks_mut::<3>().0.iter_mut())
+            .take(3)
         {
             let out =
                 u32x4_extract_lane::<0>(i8x16_swizzle(u32x4_splat(u32::from_le_bytes(*s)), mask))

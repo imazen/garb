@@ -1,4 +1,4 @@
-# garb 0.2.9 — Plain-English Mental Model (ELI5)
+# garb — Plain-English Mental Model (ELI5)
 
 `garb` does one job: **rearrange `u8` pixel channels in memory** (`RGBA↔BGRA`, `RGB↔BGR`, `ARGB↔RGBA`, expand `RGB→RGBA` with `A=255`, strip `RGBA→RGB`, expand `Gray`/`GrayAlpha→RGBA`, or force alpha to `255`), as fast as possible with SIMD (`AVX2`, `NEON`, `WASM SIMD128`, scalar fallback), `#![forbid(unsafe_code)]`, and `no_std`.
 

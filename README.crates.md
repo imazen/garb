@@ -20,7 +20,7 @@ WASM SIMD128 when available, with a scalar fallback.
 
 ```toml
 [dependencies]
-garb = "0.3.0"
+garb = "0.3.1"
 ```
 
 ```rust
