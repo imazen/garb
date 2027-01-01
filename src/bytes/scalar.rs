@@ -1,17 +1,251 @@
+#[cfg(not(target_arch = "x86_64"))]
 use archmage::prelude::*;
 
+#[cfg(not(target_arch = "x86_64"))]
 use super::swap_br_pixel;
 
 // ===========================================================================
-// Core scalar row implementations
+// x86-64 shared outlined scalar fallbacks (only used on pre-AVX2 CPUs)
+// ===========================================================================
+// Note: intentionally uses `#[inline(never)]` WITHOUT `#[cold]` — marking tiny
+// `incant!` scalar fallbacks `#[cold]` causes LLVM's `MachineBlockPlacement` to
+// invert the entry `SizeError` branch into a taken `je` and emit a taken `jmp`
+// over the fallback call on the hot AVX2 path (+0.3–0.4 ns per call).
+
+#[cfg(target_arch = "x86_64")]
+mod x64_cold {
+    pub(super) const fn pack4(i0: u32, i1: u32, i2: u32, i3: u32) -> u32 {
+        i0 | (i1 << 2) | (i2 << 4) | (i3 << 6)
+    }
+
+    pub(super) const fn pack3(i0: u32, i1: u32, i2: u32) -> u32 {
+        i0 | (i1 << 2) | (i2 << 4)
+    }
+
+    pub(super) const fn pack_expand3(alpha_first: u32, c0: u32, c1: u32, c2: u32) -> u32 {
+        c0 | (c1 << 2) | (c2 << 4) | (alpha_first << 6)
+    }
+
+    #[inline(never)]
+    pub(super) fn shuffle_4bpp_inplace(row: &mut [u8], idx: u32) {
+        let i0 = (idx & 3) as usize;
+        let i1 = ((idx >> 2) & 3) as usize;
+        let i2 = ((idx >> 4) & 3) as usize;
+        let i3 = ((idx >> 6) & 3) as usize;
+        for px in row.as_chunks_mut::<4>().0 {
+            let s = *px;
+            *px = [s[i0], s[i1], s[i2], s[i3]];
+        }
+    }
+
+    #[inline(never)]
+    pub(super) fn shuffle_4bpp_copy(src: &[u8], dst: &mut [u8], idx: u32) {
+        let i0 = (idx & 3) as usize;
+        let i1 = ((idx >> 2) & 3) as usize;
+        let i2 = ((idx >> 4) & 3) as usize;
+        let i3 = ((idx >> 6) & 3) as usize;
+        for (s, d) in src
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(dst.as_chunks_mut::<4>().0.iter_mut())
+        {
+            *d = [s[i0], s[i1], s[i2], s[i3]];
+        }
+    }
+
+    #[inline(never)]
+    pub(super) fn fill_alpha_4bpp(row: &mut [u8], alpha_idx: u32) {
+        let a = (alpha_idx & 3) as usize;
+        for px in row.as_chunks_mut::<4>().0 {
+            px[a] = 0xFF;
+        }
+    }
+
+    #[inline(never)]
+    pub(super) fn expand_3to4(src: &[u8], dst: &mut [u8], spec: u32) {
+        let c0 = (spec & 3).min(2) as usize;
+        let c1 = ((spec >> 2) & 3).min(2) as usize;
+        let c2 = ((spec >> 4) & 3).min(2) as usize;
+        let af = (spec >> 6) & 1;
+        for (s, d) in src
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .zip(dst.as_chunks_mut::<4>().0.iter_mut())
+        {
+            let (b0, b1, b2) = (s[c0], s[c1], s[c2]);
+            *d = if af == 0 {
+                [b0, b1, b2, 0xFF]
+            } else {
+                [0xFF, b0, b1, b2]
+            };
+        }
+    }
+
+    #[inline(never)]
+    pub(super) fn strip_4to3(src: &[u8], dst: &mut [u8], spec: u32) {
+        let i0 = (spec & 3) as usize;
+        let i1 = ((spec >> 2) & 3) as usize;
+        let i2 = ((spec >> 4) & 3) as usize;
+        for (s, d) in src
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(dst.as_chunks_mut::<3>().0.iter_mut())
+        {
+            *d = [s[i0], s[i1], s[i2]];
+        }
+    }
+
+    #[inline(never)]
+    pub(super) fn gray_to_4bpp(src: &[u8], dst: &mut [u8], alpha_first: u32) {
+        let af = alpha_first & 1;
+        for (&v, d) in src.iter().zip(dst.as_chunks_mut::<4>().0.iter_mut()) {
+            *d = if af == 0 {
+                [v, v, v, 0xFF]
+            } else {
+                [0xFF, v, v, v]
+            };
+        }
+    }
+
+    #[inline(never)]
+    pub(super) fn gray_alpha_to_4bpp(src: &[u8], dst: &mut [u8], alpha_first: u32) {
+        let af = alpha_first & 1;
+        for (ga, d) in src
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .zip(dst.as_chunks_mut::<4>().0.iter_mut())
+        {
+            let (g, a) = (ga[0], ga[1]);
+            *d = if af == 0 { [g, g, g, a] } else { [a, g, g, g] };
+        }
+    }
+
+    #[inline(never)]
+    pub(super) fn swap_bgr(row: &mut [u8], _arg: u32) {
+        for px in row.as_chunks_mut::<3>().0 {
+            px.swap(0, 2);
+        }
+    }
+
+    #[inline(never)]
+    pub(super) fn copy_swap_bgr(src: &[u8], dst: &mut [u8], _arg: u32) {
+        for (s, d) in src
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .zip(dst.as_chunks_mut::<3>().0.iter_mut())
+        {
+            *d = [s[2], s[1], s[0]];
+        }
+    }
+
+    #[inline(never)]
+    pub(super) fn convert_u8_to_u16(src: &[u8], dst: &mut [u8], _arg: u32) {
+        for (&s, d) in src.iter().zip(dst.as_chunks_mut::<2>().0.iter_mut()) {
+            *d = [s, s];
+        }
+    }
+
+    #[inline(never)]
+    pub(super) fn convert_u16_to_u8(src: &[u8], dst: &mut [u8], _arg: u32) {
+        for (s, d) in src.as_chunks::<2>().0.iter().zip(dst.iter_mut()) {
+            let v = u16::from_ne_bytes(*s);
+            *d = ((v as u32 + 128) / 257) as u8;
+        }
+    }
+
+    #[inline(never)]
+    pub(super) fn gray_to_rgb(src: &[u8], dst: &mut [u8], _arg: u32) {
+        for (&g, d) in src.iter().zip(dst.as_chunks_mut::<3>().0.iter_mut()) {
+            *d = [g, g, g];
+        }
+    }
+
+    #[inline(never)]
+    pub(super) fn gray_alpha_to_rgb(src: &[u8], dst: &mut [u8], _arg: u32) {
+        for (ga, d) in src
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .zip(dst.as_chunks_mut::<3>().0.iter_mut())
+        {
+            let g = ga[0];
+            *d = [g, g, g];
+        }
+    }
+
+    #[inline(never)]
+    pub(super) fn gray_to_gray_alpha(src: &[u8], dst: &mut [u8], _arg: u32) {
+        for (&g, d) in src.iter().zip(dst.as_chunks_mut::<2>().0.iter_mut()) {
+            *d = [g, 0xFF];
+        }
+    }
+
+    #[inline(never)]
+    pub(super) fn gray_alpha_to_gray(src: &[u8], dst: &mut [u8], _arg: u32) {
+        for (ga, d) in src.as_chunks::<2>().0.iter().zip(dst.iter_mut()) {
+            *d = ga[0];
+        }
+    }
+
+    #[inline(never)]
+    pub(super) fn strided_inplace(
+        buf: &mut [u8],
+        w: usize,
+        h: usize,
+        stride: usize,
+        bpp: usize,
+        arg: u32,
+        row_fn: fn(&mut [u8], u32),
+    ) {
+        let row_bytes = w * bpp;
+        for y in 0..h {
+            row_fn(&mut buf[y * stride..][..row_bytes], arg);
+        }
+    }
+
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn strided_copy(
+        src: &[u8],
+        dst: &mut [u8],
+        w: usize,
+        h: usize,
+        ss: usize,
+        ds: usize,
+        sbpp: usize,
+        dbpp: usize,
+        arg: u32,
+        row_fn: fn(&[u8], &mut [u8], u32),
+    ) {
+        let s_bytes = w * sbpp;
+        let d_bytes = w * dbpp;
+        for y in 0..h {
+            row_fn(
+                &src[y * ss..][..s_bytes],
+                &mut dst[y * ds..][..d_bytes],
+                arg,
+            );
+        }
+    }
+}
+
+// ===========================================================================
+// Core scalar row implementations (non-x86_64 specialized loops)
 // ===========================================================================
 
+#[cfg(not(target_arch = "x86_64"))]
 pub(super) fn swap_bgr_row_scalar(_token: ScalarToken, row: &mut [u8]) {
     for px in row.as_chunks_mut::<3>().0 {
         px.swap(0, 2);
     }
 }
 
+#[cfg(not(target_arch = "x86_64"))]
 pub(super) fn copy_swap_bgr_row_scalar(_token: ScalarToken, src: &[u8], dst: &mut [u8]) {
     for (s, d) in src
         .as_chunks::<3>()
@@ -25,6 +259,7 @@ pub(super) fn copy_swap_bgr_row_scalar(_token: ScalarToken, src: &[u8], dst: &mu
     }
 }
 
+#[cfg(not(target_arch = "x86_64"))]
 pub(super) fn rgba_to_rgb_row_scalar(_token: ScalarToken, src: &[u8], dst: &mut [u8]) {
     for (s, d) in src
         .as_chunks::<4>()
@@ -38,6 +273,7 @@ pub(super) fn rgba_to_rgb_row_scalar(_token: ScalarToken, src: &[u8], dst: &mut 
     }
 }
 
+#[cfg(not(target_arch = "x86_64"))]
 pub(super) fn bgra_to_rgb_row_scalar(_token: ScalarToken, src: &[u8], dst: &mut [u8]) {
     for (s, d) in src
         .as_chunks::<4>()
@@ -51,12 +287,14 @@ pub(super) fn bgra_to_rgb_row_scalar(_token: ScalarToken, src: &[u8], dst: &mut 
     }
 }
 
+#[cfg(not(target_arch = "x86_64"))]
 pub(super) fn swap_br_row_scalar(_token: ScalarToken, row: &mut [u8]) {
     for px in row.as_chunks_mut::<4>().0 {
         *px = swap_br_pixel(*px);
     }
 }
 
+#[cfg(not(target_arch = "x86_64"))]
 pub(super) fn copy_swap_br_row_scalar(_token: ScalarToken, src: &[u8], dst: &mut [u8]) {
     for (s, d) in src
         .as_chunks::<4>()
@@ -68,12 +306,14 @@ pub(super) fn copy_swap_br_row_scalar(_token: ScalarToken, src: &[u8], dst: &mut
     }
 }
 
+#[cfg(not(target_arch = "x86_64"))]
 pub(super) fn fill_alpha_row_scalar(_token: ScalarToken, row: &mut [u8]) {
     for px in row.as_chunks_mut::<4>().0 {
         px[3] = 0xFF;
     }
 }
 
+#[cfg(not(target_arch = "x86_64"))]
 pub(super) fn rgb_to_bgra_row_scalar(_token: ScalarToken, src: &[u8], dst: &mut [u8]) {
     for (s, d) in src
         .as_chunks::<3>()
@@ -88,6 +328,7 @@ pub(super) fn rgb_to_bgra_row_scalar(_token: ScalarToken, src: &[u8], dst: &mut 
     }
 }
 
+#[cfg(not(target_arch = "x86_64"))]
 pub(super) fn rgb_to_rgba_row_scalar(_token: ScalarToken, src: &[u8], dst: &mut [u8]) {
     for (s, d) in src
         .as_chunks::<3>()
@@ -102,6 +343,7 @@ pub(super) fn rgb_to_rgba_row_scalar(_token: ScalarToken, src: &[u8], dst: &mut 
     }
 }
 
+#[cfg(not(target_arch = "x86_64"))]
 pub(super) fn gray_to_4bpp_row_scalar(_token: ScalarToken, src: &[u8], dst: &mut [u8]) {
     for (&v, d) in src.iter().zip(dst.as_chunks_mut::<4>().0.iter_mut()) {
         d[0] = v;
@@ -111,6 +353,7 @@ pub(super) fn gray_to_4bpp_row_scalar(_token: ScalarToken, src: &[u8], dst: &mut
     }
 }
 
+#[cfg(not(target_arch = "x86_64"))]
 pub(super) fn gray_alpha_to_4bpp_row_scalar(_token: ScalarToken, src: &[u8], dst: &mut [u8]) {
     for (ga, d) in src
         .as_chunks::<2>()
@@ -130,6 +373,7 @@ pub(super) fn gray_alpha_to_4bpp_row_scalar(_token: ScalarToken, src: &[u8], dst
 // ===========================================================================
 
 /// Rotate each 4-byte pixel left by 1: [a,b,c,d]→[b,c,d,a]. ARGB→RGBA, ABGR→BGRA.
+#[cfg(not(target_arch = "x86_64"))]
 pub(super) fn rotate_left_row_scalar(_token: ScalarToken, row: &mut [u8]) {
     for px in row.as_chunks_mut::<4>().0 {
         let a = px[0];
@@ -141,6 +385,7 @@ pub(super) fn rotate_left_row_scalar(_token: ScalarToken, row: &mut [u8]) {
 }
 
 /// Rotate each 4-byte pixel right by 1: [a,b,c,d]→[d,a,b,c]. RGBA→ARGB, BGRA→ABGR.
+#[cfg(not(target_arch = "x86_64"))]
 pub(super) fn rotate_right_row_scalar(_token: ScalarToken, row: &mut [u8]) {
     for px in row.as_chunks_mut::<4>().0 {
         let d = px[3];
@@ -152,6 +397,7 @@ pub(super) fn rotate_right_row_scalar(_token: ScalarToken, row: &mut [u8]) {
 }
 
 /// Reverse each 4-byte pixel: [a,b,c,d]→[d,c,b,a]. ARGB↔BGRA, ABGR↔RGBA.
+#[cfg(not(target_arch = "x86_64"))]
 pub(super) fn reverse_4bpp_row_scalar(_token: ScalarToken, row: &mut [u8]) {
     for px in row.as_chunks_mut::<4>().0 {
         let v = u32::from_ne_bytes([px[0], px[1], px[2], px[3]]);
@@ -159,6 +405,7 @@ pub(super) fn reverse_4bpp_row_scalar(_token: ScalarToken, row: &mut [u8]) {
     }
 }
 
+#[cfg(not(target_arch = "x86_64"))]
 pub(super) fn copy_rotate_left_row_scalar(_token: ScalarToken, src: &[u8], dst: &mut [u8]) {
     for (s, d) in src
         .as_chunks::<4>()
@@ -173,6 +420,7 @@ pub(super) fn copy_rotate_left_row_scalar(_token: ScalarToken, src: &[u8], dst: 
     }
 }
 
+#[cfg(not(target_arch = "x86_64"))]
 pub(super) fn copy_rotate_right_row_scalar(_token: ScalarToken, src: &[u8], dst: &mut [u8]) {
     for (s, d) in src
         .as_chunks::<4>()
@@ -187,6 +435,7 @@ pub(super) fn copy_rotate_right_row_scalar(_token: ScalarToken, src: &[u8], dst:
     }
 }
 
+#[cfg(not(target_arch = "x86_64"))]
 pub(super) fn copy_reverse_4bpp_row_scalar(_token: ScalarToken, src: &[u8], dst: &mut [u8]) {
     for (s, d) in src
         .as_chunks::<4>()
@@ -202,6 +451,7 @@ pub(super) fn copy_reverse_4bpp_row_scalar(_token: ScalarToken, src: &[u8], dst:
 }
 
 /// Set byte 0 to 0xFF in each 4-byte pixel (XRGB/XBGR → ARGB/ABGR).
+#[cfg(not(target_arch = "x86_64"))]
 pub(super) fn fill_alpha_first_row_scalar(_token: ScalarToken, row: &mut [u8]) {
     for px in row.as_chunks_mut::<4>().0 {
         px[0] = 0xFF;
@@ -209,6 +459,7 @@ pub(super) fn fill_alpha_first_row_scalar(_token: ScalarToken, row: &mut [u8]) {
 }
 
 /// RGB → ARGB: [R,G,B] → [0xFF,R,G,B].
+#[cfg(not(target_arch = "x86_64"))]
 pub(super) fn rgb_to_argb_row_scalar(_token: ScalarToken, src: &[u8], dst: &mut [u8]) {
     for (s, d) in src
         .as_chunks::<3>()
@@ -224,6 +475,7 @@ pub(super) fn rgb_to_argb_row_scalar(_token: ScalarToken, src: &[u8], dst: &mut 
 }
 
 /// RGB → ABGR: [R,G,B] → [0xFF,B,G,R]. Same as BGR → ARGB.
+#[cfg(not(target_arch = "x86_64"))]
 pub(super) fn rgb_to_abgr_row_scalar(_token: ScalarToken, src: &[u8], dst: &mut [u8]) {
     for (s, d) in src
         .as_chunks::<3>()
@@ -239,6 +491,7 @@ pub(super) fn rgb_to_abgr_row_scalar(_token: ScalarToken, src: &[u8], dst: &mut 
 }
 
 /// ARGB → RGB: [A,R,G,B] → [R,G,B]. Same as ABGR → BGR.
+#[cfg(not(target_arch = "x86_64"))]
 pub(super) fn argb_to_rgb_row_scalar(_token: ScalarToken, src: &[u8], dst: &mut [u8]) {
     for (s, d) in src
         .as_chunks::<4>()
@@ -253,6 +506,7 @@ pub(super) fn argb_to_rgb_row_scalar(_token: ScalarToken, src: &[u8], dst: &mut 
 }
 
 /// ARGB → BGR: [A,R,G,B] → [B,G,R]. Same as ABGR → RGB.
+#[cfg(not(target_arch = "x86_64"))]
 pub(super) fn argb_to_bgr_row_scalar(_token: ScalarToken, src: &[u8], dst: &mut [u8]) {
     for (s, d) in src
         .as_chunks::<4>()
@@ -267,6 +521,7 @@ pub(super) fn argb_to_bgr_row_scalar(_token: ScalarToken, src: &[u8], dst: &mut 
 }
 
 /// Gray → ARGB: G → [0xFF,G,G,G].
+#[cfg(not(target_arch = "x86_64"))]
 pub(super) fn gray_to_4bpp_alpha_first_row_scalar(_token: ScalarToken, src: &[u8], dst: &mut [u8]) {
     for (&v, d) in src.iter().zip(dst.as_chunks_mut::<4>().0.iter_mut()) {
         d[0] = 0xFF;
@@ -277,6 +532,7 @@ pub(super) fn gray_to_4bpp_alpha_first_row_scalar(_token: ScalarToken, src: &[u8
 }
 
 /// GrayAlpha → ARGB: [G,A] → [A,G,G,G].
+#[cfg(not(target_arch = "x86_64"))]
 pub(super) fn gray_alpha_to_4bpp_alpha_first_row_scalar(
     _token: ScalarToken,
     src: &[u8],
@@ -296,396 +552,282 @@ pub(super) fn gray_alpha_to_4bpp_alpha_first_row_scalar(
 }
 
 // ===========================================================================
-// Core scalar contiguous wrappers
+// Core scalar contiguous & strided wrappers
 // ===========================================================================
 
-pub(super) fn swap_br_impl_scalar(t: ScalarToken, b: &mut [u8]) {
-    swap_br_row_scalar(t, b);
-}
-pub(super) fn copy_swap_br_impl_scalar(t: ScalarToken, s: &[u8], d: &mut [u8]) {
-    copy_swap_br_row_scalar(t, s, d);
-}
-pub(super) fn fill_alpha_impl_scalar(t: ScalarToken, b: &mut [u8]) {
-    fill_alpha_row_scalar(t, b);
-}
-pub(super) fn rgb_to_bgra_impl_scalar(t: ScalarToken, s: &[u8], d: &mut [u8]) {
-    rgb_to_bgra_row_scalar(t, s, d);
-}
-pub(super) fn rgb_to_rgba_impl_scalar(t: ScalarToken, s: &[u8], d: &mut [u8]) {
-    rgb_to_rgba_row_scalar(t, s, d);
-}
-pub(super) fn gray_to_4bpp_impl_scalar(t: ScalarToken, s: &[u8], d: &mut [u8]) {
-    gray_to_4bpp_row_scalar(t, s, d);
-}
-pub(super) fn gray_alpha_to_4bpp_impl_scalar(t: ScalarToken, s: &[u8], d: &mut [u8]) {
-    gray_alpha_to_4bpp_row_scalar(t, s, d);
-}
-pub(super) fn swap_bgr_impl_scalar(t: ScalarToken, b: &mut [u8]) {
-    swap_bgr_row_scalar(t, b);
-}
-pub(super) fn copy_swap_bgr_impl_scalar(t: ScalarToken, s: &[u8], d: &mut [u8]) {
-    copy_swap_bgr_row_scalar(t, s, d);
-}
-pub(super) fn rgba_to_rgb_impl_scalar(t: ScalarToken, s: &[u8], d: &mut [u8]) {
-    rgba_to_rgb_row_scalar(t, s, d);
-}
-pub(super) fn bgra_to_rgb_impl_scalar(t: ScalarToken, s: &[u8], d: &mut [u8]) {
-    bgra_to_rgb_row_scalar(t, s, d);
-}
-pub(super) fn rotate_left_impl_scalar(t: ScalarToken, b: &mut [u8]) {
-    rotate_left_row_scalar(t, b);
-}
-pub(super) fn copy_rotate_left_impl_scalar(t: ScalarToken, s: &[u8], d: &mut [u8]) {
-    copy_rotate_left_row_scalar(t, s, d);
-}
-pub(super) fn rotate_right_impl_scalar(t: ScalarToken, b: &mut [u8]) {
-    rotate_right_row_scalar(t, b);
-}
-pub(super) fn copy_rotate_right_impl_scalar(t: ScalarToken, s: &[u8], d: &mut [u8]) {
-    copy_rotate_right_row_scalar(t, s, d);
-}
-pub(super) fn reverse_4bpp_impl_scalar(t: ScalarToken, b: &mut [u8]) {
-    reverse_4bpp_row_scalar(t, b);
-}
-pub(super) fn copy_reverse_4bpp_impl_scalar(t: ScalarToken, s: &[u8], d: &mut [u8]) {
-    copy_reverse_4bpp_row_scalar(t, s, d);
-}
-pub(super) fn fill_alpha_first_impl_scalar(t: ScalarToken, b: &mut [u8]) {
-    fill_alpha_first_row_scalar(t, b);
-}
-pub(super) fn rgb_to_argb_impl_scalar(t: ScalarToken, s: &[u8], d: &mut [u8]) {
-    rgb_to_argb_row_scalar(t, s, d);
-}
-pub(super) fn rgb_to_abgr_impl_scalar(t: ScalarToken, s: &[u8], d: &mut [u8]) {
-    rgb_to_abgr_row_scalar(t, s, d);
-}
-pub(super) fn argb_to_rgb_impl_scalar(t: ScalarToken, s: &[u8], d: &mut [u8]) {
-    argb_to_rgb_row_scalar(t, s, d);
-}
-pub(super) fn argb_to_bgr_impl_scalar(t: ScalarToken, s: &[u8], d: &mut [u8]) {
-    argb_to_bgr_row_scalar(t, s, d);
-}
-pub(super) fn gray_to_4bpp_alpha_first_impl_scalar(t: ScalarToken, s: &[u8], d: &mut [u8]) {
-    gray_to_4bpp_alpha_first_row_scalar(t, s, d);
-}
-pub(super) fn gray_alpha_to_4bpp_alpha_first_impl_scalar(t: ScalarToken, s: &[u8], d: &mut [u8]) {
-    gray_alpha_to_4bpp_alpha_first_row_scalar(t, s, d);
+macro_rules! scalar_inplace_wrappers {
+    ($impl_fn:ident, $strided_fn:ident, $row_fn:ident, $bpp:expr, $x64_fn:ident, $x64_arg:expr) => {
+        #[inline(always)]
+        pub(super) fn $impl_fn(_t: archmage::prelude::ScalarToken, b: &mut [u8]) {
+            #[cfg(target_arch = "x86_64")]
+            x64_cold::$x64_fn(b, $x64_arg);
+            #[cfg(not(target_arch = "x86_64"))]
+            $row_fn(_t, b);
+        }
+        #[inline(always)]
+        pub(super) fn $strided_fn(
+            _t: archmage::prelude::ScalarToken,
+            buf: &mut [u8],
+            w: usize,
+            h: usize,
+            stride: usize,
+        ) {
+            #[cfg(target_arch = "x86_64")]
+            x64_cold::strided_inplace(buf, w, h, stride, $bpp, $x64_arg, x64_cold::$x64_fn);
+            #[cfg(not(target_arch = "x86_64"))]
+            strided_inplace!($row_fn, _t, buf, w, h, stride, $bpp);
+        }
+    };
 }
 
-// ===========================================================================
-// Core scalar strided wrappers
-// ===========================================================================
-
-pub(super) fn swap_br_strided_scalar(
-    t: ScalarToken,
-    buf: &mut [u8],
-    w: usize,
-    h: usize,
-    stride: usize,
-) {
-    strided_inplace!(swap_br_row_scalar, t, buf, w, h, stride, 4);
-}
-pub(super) fn copy_swap_br_strided_scalar(
-    t: ScalarToken,
-    src: &[u8],
-    dst: &mut [u8],
-    w: usize,
-    h: usize,
-    ss: usize,
-    ds: usize,
-) {
-    strided_copy!(copy_swap_br_row_scalar, t, src, dst, w, h, ss, ds, 4, 4);
-}
-pub(super) fn fill_alpha_strided_scalar(
-    t: ScalarToken,
-    buf: &mut [u8],
-    w: usize,
-    h: usize,
-    stride: usize,
-) {
-    strided_inplace!(fill_alpha_row_scalar, t, buf, w, h, stride, 4);
-}
-pub(super) fn rgb_to_bgra_strided_scalar(
-    t: ScalarToken,
-    src: &[u8],
-    dst: &mut [u8],
-    w: usize,
-    h: usize,
-    ss: usize,
-    ds: usize,
-) {
-    strided_copy!(rgb_to_bgra_row_scalar, t, src, dst, w, h, ss, ds, 3, 4);
-}
-pub(super) fn rgb_to_rgba_strided_scalar(
-    t: ScalarToken,
-    src: &[u8],
-    dst: &mut [u8],
-    w: usize,
-    h: usize,
-    ss: usize,
-    ds: usize,
-) {
-    strided_copy!(rgb_to_rgba_row_scalar, t, src, dst, w, h, ss, ds, 3, 4);
-}
-pub(super) fn gray_to_4bpp_strided_scalar(
-    t: ScalarToken,
-    src: &[u8],
-    dst: &mut [u8],
-    w: usize,
-    h: usize,
-    ss: usize,
-    ds: usize,
-) {
-    strided_copy!(gray_to_4bpp_row_scalar, t, src, dst, w, h, ss, ds, 1, 4);
-}
-pub(super) fn gray_alpha_to_4bpp_strided_scalar(
-    t: ScalarToken,
-    src: &[u8],
-    dst: &mut [u8],
-    w: usize,
-    h: usize,
-    ss: usize,
-    ds: usize,
-) {
-    strided_copy!(
-        gray_alpha_to_4bpp_row_scalar,
-        t,
-        src,
-        dst,
-        w,
-        h,
-        ss,
-        ds,
-        2,
-        4
-    );
-}
-pub(super) fn swap_bgr_strided_scalar(
-    t: ScalarToken,
-    buf: &mut [u8],
-    w: usize,
-    h: usize,
-    stride: usize,
-) {
-    strided_inplace!(swap_bgr_row_scalar, t, buf, w, h, stride, 3);
-}
-pub(super) fn copy_swap_bgr_strided_scalar(
-    t: ScalarToken,
-    src: &[u8],
-    dst: &mut [u8],
-    w: usize,
-    h: usize,
-    ss: usize,
-    ds: usize,
-) {
-    strided_copy!(copy_swap_bgr_row_scalar, t, src, dst, w, h, ss, ds, 3, 3);
-}
-pub(super) fn rgba_to_rgb_strided_scalar(
-    t: ScalarToken,
-    src: &[u8],
-    dst: &mut [u8],
-    w: usize,
-    h: usize,
-    ss: usize,
-    ds: usize,
-) {
-    strided_copy!(rgba_to_rgb_row_scalar, t, src, dst, w, h, ss, ds, 4, 3);
-}
-pub(super) fn bgra_to_rgb_strided_scalar(
-    t: ScalarToken,
-    src: &[u8],
-    dst: &mut [u8],
-    w: usize,
-    h: usize,
-    ss: usize,
-    ds: usize,
-) {
-    strided_copy!(bgra_to_rgb_row_scalar, t, src, dst, w, h, ss, ds, 4, 3);
+macro_rules! scalar_copy_wrappers {
+    ($impl_fn:ident, $strided_fn:ident, $row_fn:ident, $sbpp:expr, $dbpp:expr, $x64_fn:ident, $x64_arg:expr) => {
+        #[inline(always)]
+        pub(super) fn $impl_fn(_t: archmage::prelude::ScalarToken, s: &[u8], d: &mut [u8]) {
+            #[cfg(target_arch = "x86_64")]
+            x64_cold::$x64_fn(s, d, $x64_arg);
+            #[cfg(not(target_arch = "x86_64"))]
+            $row_fn(_t, s, d);
+        }
+        #[inline(always)]
+        pub(super) fn $strided_fn(
+            _t: archmage::prelude::ScalarToken,
+            src: &[u8],
+            dst: &mut [u8],
+            w: usize,
+            h: usize,
+            ss: usize,
+            ds: usize,
+        ) {
+            #[cfg(target_arch = "x86_64")]
+            x64_cold::strided_copy(
+                src,
+                dst,
+                w,
+                h,
+                ss,
+                ds,
+                $sbpp,
+                $dbpp,
+                $x64_arg,
+                x64_cold::$x64_fn,
+            );
+            #[cfg(not(target_arch = "x86_64"))]
+            strided_copy!($row_fn, _t, src, dst, w, h, ss, ds, $sbpp, $dbpp);
+        }
+    };
 }
 
-// ===========================================================================
-// ARGB/XRGB scalar strided wrappers
-// ===========================================================================
+scalar_inplace_wrappers!(
+    swap_br_impl_scalar,
+    swap_br_strided_scalar,
+    swap_br_row_scalar,
+    4,
+    shuffle_4bpp_inplace,
+    x64_cold::pack4(2, 1, 0, 3)
+);
+scalar_inplace_wrappers!(
+    rotate_left_impl_scalar,
+    rotate_left_strided_scalar,
+    rotate_left_row_scalar,
+    4,
+    shuffle_4bpp_inplace,
+    x64_cold::pack4(1, 2, 3, 0)
+);
+scalar_inplace_wrappers!(
+    rotate_right_impl_scalar,
+    rotate_right_strided_scalar,
+    rotate_right_row_scalar,
+    4,
+    shuffle_4bpp_inplace,
+    x64_cold::pack4(3, 0, 1, 2)
+);
+scalar_inplace_wrappers!(
+    reverse_4bpp_impl_scalar,
+    reverse_4bpp_strided_scalar,
+    reverse_4bpp_row_scalar,
+    4,
+    shuffle_4bpp_inplace,
+    x64_cold::pack4(3, 2, 1, 0)
+);
+scalar_inplace_wrappers!(
+    fill_alpha_impl_scalar,
+    fill_alpha_strided_scalar,
+    fill_alpha_row_scalar,
+    4,
+    fill_alpha_4bpp,
+    3
+);
+scalar_inplace_wrappers!(
+    fill_alpha_first_impl_scalar,
+    fill_alpha_first_strided_scalar,
+    fill_alpha_first_row_scalar,
+    4,
+    fill_alpha_4bpp,
+    0
+);
+scalar_inplace_wrappers!(
+    swap_bgr_impl_scalar,
+    swap_bgr_strided_scalar,
+    swap_bgr_row_scalar,
+    3,
+    swap_bgr,
+    0
+);
 
-pub(super) fn rotate_left_strided_scalar(
-    t: ScalarToken,
-    buf: &mut [u8],
-    w: usize,
-    h: usize,
-    stride: usize,
-) {
-    strided_inplace!(rotate_left_row_scalar, t, buf, w, h, stride, 4);
-}
-pub(super) fn copy_rotate_left_strided_scalar(
-    t: ScalarToken,
-    src: &[u8],
-    dst: &mut [u8],
-    w: usize,
-    h: usize,
-    ss: usize,
-    ds: usize,
-) {
-    strided_copy!(copy_rotate_left_row_scalar, t, src, dst, w, h, ss, ds, 4, 4);
-}
-pub(super) fn rotate_right_strided_scalar(
-    t: ScalarToken,
-    buf: &mut [u8],
-    w: usize,
-    h: usize,
-    stride: usize,
-) {
-    strided_inplace!(rotate_right_row_scalar, t, buf, w, h, stride, 4);
-}
-pub(super) fn copy_rotate_right_strided_scalar(
-    t: ScalarToken,
-    src: &[u8],
-    dst: &mut [u8],
-    w: usize,
-    h: usize,
-    ss: usize,
-    ds: usize,
-) {
-    strided_copy!(
-        copy_rotate_right_row_scalar,
-        t,
-        src,
-        dst,
-        w,
-        h,
-        ss,
-        ds,
-        4,
-        4
-    );
-}
-pub(super) fn reverse_4bpp_strided_scalar(
-    t: ScalarToken,
-    buf: &mut [u8],
-    w: usize,
-    h: usize,
-    stride: usize,
-) {
-    strided_inplace!(reverse_4bpp_row_scalar, t, buf, w, h, stride, 4);
-}
-pub(super) fn copy_reverse_4bpp_strided_scalar(
-    t: ScalarToken,
-    src: &[u8],
-    dst: &mut [u8],
-    w: usize,
-    h: usize,
-    ss: usize,
-    ds: usize,
-) {
-    strided_copy!(
-        copy_reverse_4bpp_row_scalar,
-        t,
-        src,
-        dst,
-        w,
-        h,
-        ss,
-        ds,
-        4,
-        4
-    );
-}
-pub(super) fn fill_alpha_first_strided_scalar(
-    t: ScalarToken,
-    buf: &mut [u8],
-    w: usize,
-    h: usize,
-    stride: usize,
-) {
-    strided_inplace!(fill_alpha_first_row_scalar, t, buf, w, h, stride, 4);
-}
-pub(super) fn rgb_to_argb_strided_scalar(
-    t: ScalarToken,
-    src: &[u8],
-    dst: &mut [u8],
-    w: usize,
-    h: usize,
-    ss: usize,
-    ds: usize,
-) {
-    strided_copy!(rgb_to_argb_row_scalar, t, src, dst, w, h, ss, ds, 3, 4);
-}
-pub(super) fn rgb_to_abgr_strided_scalar(
-    t: ScalarToken,
-    src: &[u8],
-    dst: &mut [u8],
-    w: usize,
-    h: usize,
-    ss: usize,
-    ds: usize,
-) {
-    strided_copy!(rgb_to_abgr_row_scalar, t, src, dst, w, h, ss, ds, 3, 4);
-}
-pub(super) fn argb_to_rgb_strided_scalar(
-    t: ScalarToken,
-    src: &[u8],
-    dst: &mut [u8],
-    w: usize,
-    h: usize,
-    ss: usize,
-    ds: usize,
-) {
-    strided_copy!(argb_to_rgb_row_scalar, t, src, dst, w, h, ss, ds, 4, 3);
-}
-pub(super) fn argb_to_bgr_strided_scalar(
-    t: ScalarToken,
-    src: &[u8],
-    dst: &mut [u8],
-    w: usize,
-    h: usize,
-    ss: usize,
-    ds: usize,
-) {
-    strided_copy!(argb_to_bgr_row_scalar, t, src, dst, w, h, ss, ds, 4, 3);
-}
-pub(super) fn gray_to_4bpp_alpha_first_strided_scalar(
-    t: ScalarToken,
-    src: &[u8],
-    dst: &mut [u8],
-    w: usize,
-    h: usize,
-    ss: usize,
-    ds: usize,
-) {
-    strided_copy!(
-        gray_to_4bpp_alpha_first_row_scalar,
-        t,
-        src,
-        dst,
-        w,
-        h,
-        ss,
-        ds,
-        1,
-        4
-    );
-}
-pub(super) fn gray_alpha_to_4bpp_alpha_first_strided_scalar(
-    t: ScalarToken,
-    src: &[u8],
-    dst: &mut [u8],
-    w: usize,
-    h: usize,
-    ss: usize,
-    ds: usize,
-) {
-    strided_copy!(
-        gray_alpha_to_4bpp_alpha_first_row_scalar,
-        t,
-        src,
-        dst,
-        w,
-        h,
-        ss,
-        ds,
-        2,
-        4
-    );
-}
+scalar_copy_wrappers!(
+    copy_swap_br_impl_scalar,
+    copy_swap_br_strided_scalar,
+    copy_swap_br_row_scalar,
+    4,
+    4,
+    shuffle_4bpp_copy,
+    x64_cold::pack4(2, 1, 0, 3)
+);
+scalar_copy_wrappers!(
+    copy_rotate_left_impl_scalar,
+    copy_rotate_left_strided_scalar,
+    copy_rotate_left_row_scalar,
+    4,
+    4,
+    shuffle_4bpp_copy,
+    x64_cold::pack4(1, 2, 3, 0)
+);
+scalar_copy_wrappers!(
+    copy_rotate_right_impl_scalar,
+    copy_rotate_right_strided_scalar,
+    copy_rotate_right_row_scalar,
+    4,
+    4,
+    shuffle_4bpp_copy,
+    x64_cold::pack4(3, 0, 1, 2)
+);
+scalar_copy_wrappers!(
+    copy_reverse_4bpp_impl_scalar,
+    copy_reverse_4bpp_strided_scalar,
+    copy_reverse_4bpp_row_scalar,
+    4,
+    4,
+    shuffle_4bpp_copy,
+    x64_cold::pack4(3, 2, 1, 0)
+);
+scalar_copy_wrappers!(
+    copy_swap_bgr_impl_scalar,
+    copy_swap_bgr_strided_scalar,
+    copy_swap_bgr_row_scalar,
+    3,
+    3,
+    copy_swap_bgr,
+    0
+);
+scalar_copy_wrappers!(
+    rgb_to_bgra_impl_scalar,
+    rgb_to_bgra_strided_scalar,
+    rgb_to_bgra_row_scalar,
+    3,
+    4,
+    expand_3to4,
+    x64_cold::pack_expand3(0, 2, 1, 0)
+);
+scalar_copy_wrappers!(
+    rgb_to_rgba_impl_scalar,
+    rgb_to_rgba_strided_scalar,
+    rgb_to_rgba_row_scalar,
+    3,
+    4,
+    expand_3to4,
+    x64_cold::pack_expand3(0, 0, 1, 2)
+);
+scalar_copy_wrappers!(
+    rgb_to_argb_impl_scalar,
+    rgb_to_argb_strided_scalar,
+    rgb_to_argb_row_scalar,
+    3,
+    4,
+    expand_3to4,
+    x64_cold::pack_expand3(1, 0, 1, 2)
+);
+scalar_copy_wrappers!(
+    rgb_to_abgr_impl_scalar,
+    rgb_to_abgr_strided_scalar,
+    rgb_to_abgr_row_scalar,
+    3,
+    4,
+    expand_3to4,
+    x64_cold::pack_expand3(1, 2, 1, 0)
+);
+scalar_copy_wrappers!(
+    rgba_to_rgb_impl_scalar,
+    rgba_to_rgb_strided_scalar,
+    rgba_to_rgb_row_scalar,
+    4,
+    3,
+    strip_4to3,
+    x64_cold::pack3(0, 1, 2)
+);
+scalar_copy_wrappers!(
+    bgra_to_rgb_impl_scalar,
+    bgra_to_rgb_strided_scalar,
+    bgra_to_rgb_row_scalar,
+    4,
+    3,
+    strip_4to3,
+    x64_cold::pack3(2, 1, 0)
+);
+scalar_copy_wrappers!(
+    argb_to_rgb_impl_scalar,
+    argb_to_rgb_strided_scalar,
+    argb_to_rgb_row_scalar,
+    4,
+    3,
+    strip_4to3,
+    x64_cold::pack3(1, 2, 3)
+);
+scalar_copy_wrappers!(
+    argb_to_bgr_impl_scalar,
+    argb_to_bgr_strided_scalar,
+    argb_to_bgr_row_scalar,
+    4,
+    3,
+    strip_4to3,
+    x64_cold::pack3(3, 2, 1)
+);
+scalar_copy_wrappers!(
+    gray_to_4bpp_impl_scalar,
+    gray_to_4bpp_strided_scalar,
+    gray_to_4bpp_row_scalar,
+    1,
+    4,
+    gray_to_4bpp,
+    0
+);
+scalar_copy_wrappers!(
+    gray_to_4bpp_alpha_first_impl_scalar,
+    gray_to_4bpp_alpha_first_strided_scalar,
+    gray_to_4bpp_alpha_first_row_scalar,
+    1,
+    4,
+    gray_to_4bpp,
+    1
+);
+scalar_copy_wrappers!(
+    gray_alpha_to_4bpp_impl_scalar,
+    gray_alpha_to_4bpp_strided_scalar,
+    gray_alpha_to_4bpp_row_scalar,
+    2,
+    4,
+    gray_alpha_to_4bpp,
+    0
+);
+scalar_copy_wrappers!(
+    gray_alpha_to_4bpp_alpha_first_impl_scalar,
+    gray_alpha_to_4bpp_alpha_first_strided_scalar,
+    gray_alpha_to_4bpp_alpha_first_row_scalar,
+    2,
+    4,
+    gray_alpha_to_4bpp,
+    1
+);
 
 // ===========================================================================
 // Integer depth, gray layout, luma, and premultiplication
@@ -699,6 +841,7 @@ mod sample_ops {
     // Depth conversion row implementations
     // -----------------------------------------------------------------------
 
+    #[cfg(not(target_arch = "x86_64"))]
     pub(in crate::bytes) fn convert_u8_to_u16_row_scalar(
         _t: ScalarToken,
         src: &[u8],
@@ -708,6 +851,7 @@ mod sample_ops {
             d.copy_from_slice(&((*s as u16) * 257).to_ne_bytes());
         }
     }
+    #[cfg(not(target_arch = "x86_64"))]
     pub(in crate::bytes) fn convert_u16_to_u8_row_scalar(
         _t: ScalarToken,
         src: &[u8],
@@ -720,16 +864,25 @@ mod sample_ops {
     }
 
     // Depth contiguous wrappers
-    pub(in crate::bytes) fn convert_u8_to_u16_impl_scalar(t: ScalarToken, s: &[u8], d: &mut [u8]) {
-        convert_u8_to_u16_row_scalar(t, s, d);
+    #[inline(always)]
+    pub(in crate::bytes) fn convert_u8_to_u16_impl_scalar(_t: ScalarToken, s: &[u8], d: &mut [u8]) {
+        #[cfg(target_arch = "x86_64")]
+        super::x64_cold::convert_u8_to_u16(s, d, 0);
+        #[cfg(not(target_arch = "x86_64"))]
+        convert_u8_to_u16_row_scalar(_t, s, d);
     }
-    pub(in crate::bytes) fn convert_u16_to_u8_impl_scalar(t: ScalarToken, s: &[u8], d: &mut [u8]) {
-        convert_u16_to_u8_row_scalar(t, s, d);
+    #[inline(always)]
+    pub(in crate::bytes) fn convert_u16_to_u8_impl_scalar(_t: ScalarToken, s: &[u8], d: &mut [u8]) {
+        #[cfg(target_arch = "x86_64")]
+        super::x64_cold::convert_u16_to_u8(s, d, 0);
+        #[cfg(not(target_arch = "x86_64"))]
+        convert_u16_to_u8_row_scalar(_t, s, d);
     }
 
     // Depth strided wrappers
+    #[inline(always)]
     pub(in crate::bytes) fn convert_u8_to_u16_strided_scalar(
-        t: ScalarToken,
+        _t: ScalarToken,
         src: &[u8],
         dst: &mut [u8],
         w: usize,
@@ -737,12 +890,27 @@ mod sample_ops {
         ss: usize,
         ds: usize,
     ) {
+        #[cfg(target_arch = "x86_64")]
+        super::x64_cold::strided_copy(
+            src,
+            dst,
+            w,
+            h,
+            ss,
+            ds,
+            1,
+            2,
+            0,
+            super::x64_cold::convert_u8_to_u16,
+        );
+        #[cfg(not(target_arch = "x86_64"))]
         for y in 0..h {
-            convert_u8_to_u16_row_scalar(t, &src[y * ss..][..w], &mut dst[y * ds..][..w * 2]);
+            convert_u8_to_u16_row_scalar(_t, &src[y * ss..][..w], &mut dst[y * ds..][..w * 2]);
         }
     }
+    #[inline(always)]
     pub(in crate::bytes) fn convert_u16_to_u8_strided_scalar(
-        t: ScalarToken,
+        _t: ScalarToken,
         src: &[u8],
         dst: &mut [u8],
         w: usize,
@@ -750,8 +918,22 @@ mod sample_ops {
         ss: usize,
         ds: usize,
     ) {
+        #[cfg(target_arch = "x86_64")]
+        super::x64_cold::strided_copy(
+            src,
+            dst,
+            w,
+            h,
+            ss,
+            ds,
+            2,
+            1,
+            0,
+            super::x64_cold::convert_u16_to_u8,
+        );
+        #[cfg(not(target_arch = "x86_64"))]
         for y in 0..h {
-            convert_u16_to_u8_row_scalar(t, &src[y * ss..][..w * 2], &mut dst[y * ds..][..w]);
+            convert_u16_to_u8_row_scalar(_t, &src[y * ss..][..w * 2], &mut dst[y * ds..][..w]);
         }
     }
 
@@ -759,6 +941,7 @@ mod sample_ops {
     // Gray layout conversion row implementations
     // -----------------------------------------------------------------------
 
+    #[cfg(not(target_arch = "x86_64"))]
     pub(in crate::bytes) fn gray_to_rgb_row_scalar(_t: ScalarToken, src: &[u8], dst: &mut [u8]) {
         for (&g, d) in src.iter().zip(dst.as_chunks_mut::<3>().0.iter_mut()) {
             d[0] = g;
@@ -766,6 +949,7 @@ mod sample_ops {
             d[2] = g;
         }
     }
+    #[cfg(not(target_arch = "x86_64"))]
     pub(in crate::bytes) fn gray_alpha_to_rgb_row_scalar(
         _t: ScalarToken,
         src: &[u8],
@@ -782,6 +966,7 @@ mod sample_ops {
             d[2] = ga[0];
         }
     }
+    #[cfg(not(target_arch = "x86_64"))]
     pub(in crate::bytes) fn gray_to_gray_alpha_row_scalar(
         _t: ScalarToken,
         src: &[u8],
@@ -792,6 +977,7 @@ mod sample_ops {
             d[1] = 0xFF;
         }
     }
+    #[cfg(not(target_arch = "x86_64"))]
     pub(in crate::bytes) fn gray_alpha_to_gray_row_scalar(
         _t: ScalarToken,
         src: &[u8],
@@ -821,17 +1007,41 @@ mod sample_ops {
     }
 
     // Gray layout contiguous wrappers
-    pub(in crate::bytes) fn gray_to_rgb_impl_scalar(t: ScalarToken, s: &[u8], d: &mut [u8]) {
-        gray_to_rgb_row_scalar(t, s, d);
+    #[inline(always)]
+    pub(in crate::bytes) fn gray_to_rgb_impl_scalar(_t: ScalarToken, s: &[u8], d: &mut [u8]) {
+        #[cfg(target_arch = "x86_64")]
+        super::x64_cold::gray_to_rgb(s, d, 0);
+        #[cfg(not(target_arch = "x86_64"))]
+        gray_to_rgb_row_scalar(_t, s, d);
     }
-    pub(in crate::bytes) fn gray_alpha_to_rgb_impl_scalar(t: ScalarToken, s: &[u8], d: &mut [u8]) {
-        gray_alpha_to_rgb_row_scalar(t, s, d);
+    #[inline(always)]
+    pub(in crate::bytes) fn gray_alpha_to_rgb_impl_scalar(_t: ScalarToken, s: &[u8], d: &mut [u8]) {
+        #[cfg(target_arch = "x86_64")]
+        super::x64_cold::gray_alpha_to_rgb(s, d, 0);
+        #[cfg(not(target_arch = "x86_64"))]
+        gray_alpha_to_rgb_row_scalar(_t, s, d);
     }
-    pub(in crate::bytes) fn gray_to_gray_alpha_impl_scalar(t: ScalarToken, s: &[u8], d: &mut [u8]) {
-        gray_to_gray_alpha_row_scalar(t, s, d);
+    #[inline(always)]
+    pub(in crate::bytes) fn gray_to_gray_alpha_impl_scalar(
+        _t: ScalarToken,
+        s: &[u8],
+        d: &mut [u8],
+    ) {
+        #[cfg(target_arch = "x86_64")]
+        super::x64_cold::gray_to_gray_alpha(s, d, 0);
+        #[cfg(not(target_arch = "x86_64"))]
+        gray_to_gray_alpha_row_scalar(_t, s, d);
     }
-    pub(in crate::bytes) fn gray_alpha_to_gray_impl_scalar(t: ScalarToken, s: &[u8], d: &mut [u8]) {
-        gray_alpha_to_gray_row_scalar(t, s, d);
+    #[inline(always)]
+    pub(in crate::bytes) fn gray_alpha_to_gray_impl_scalar(
+        _t: ScalarToken,
+        s: &[u8],
+        d: &mut [u8],
+    ) {
+        #[cfg(target_arch = "x86_64")]
+        super::x64_cold::gray_alpha_to_gray(s, d, 0);
+        #[cfg(not(target_arch = "x86_64"))]
+        gray_alpha_to_gray_row_scalar(_t, s, d);
     }
     pub(in crate::bytes) fn rgb_to_gray_identity_impl_scalar(
         t: ScalarToken,
@@ -849,8 +1059,9 @@ mod sample_ops {
     }
 
     // Gray layout strided wrappers
+    #[inline(always)]
     pub(in crate::bytes) fn gray_to_rgb_strided_scalar(
-        t: ScalarToken,
+        _t: ScalarToken,
         src: &[u8],
         dst: &mut [u8],
         w: usize,
@@ -858,12 +1069,27 @@ mod sample_ops {
         ss: usize,
         ds: usize,
     ) {
+        #[cfg(target_arch = "x86_64")]
+        super::x64_cold::strided_copy(
+            src,
+            dst,
+            w,
+            h,
+            ss,
+            ds,
+            1,
+            3,
+            0,
+            super::x64_cold::gray_to_rgb,
+        );
+        #[cfg(not(target_arch = "x86_64"))]
         for y in 0..h {
-            gray_to_rgb_row_scalar(t, &src[y * ss..][..w], &mut dst[y * ds..][..w * 3]);
+            gray_to_rgb_row_scalar(_t, &src[y * ss..][..w], &mut dst[y * ds..][..w * 3]);
         }
     }
+    #[inline(always)]
     pub(in crate::bytes) fn gray_alpha_to_rgb_strided_scalar(
-        t: ScalarToken,
+        _t: ScalarToken,
         src: &[u8],
         dst: &mut [u8],
         w: usize,
@@ -871,12 +1097,27 @@ mod sample_ops {
         ss: usize,
         ds: usize,
     ) {
+        #[cfg(target_arch = "x86_64")]
+        super::x64_cold::strided_copy(
+            src,
+            dst,
+            w,
+            h,
+            ss,
+            ds,
+            2,
+            3,
+            0,
+            super::x64_cold::gray_alpha_to_rgb,
+        );
+        #[cfg(not(target_arch = "x86_64"))]
         for y in 0..h {
-            gray_alpha_to_rgb_row_scalar(t, &src[y * ss..][..w * 2], &mut dst[y * ds..][..w * 3]);
+            gray_alpha_to_rgb_row_scalar(_t, &src[y * ss..][..w * 2], &mut dst[y * ds..][..w * 3]);
         }
     }
+    #[inline(always)]
     pub(in crate::bytes) fn gray_to_gray_alpha_strided_scalar(
-        t: ScalarToken,
+        _t: ScalarToken,
         src: &[u8],
         dst: &mut [u8],
         w: usize,
@@ -884,12 +1125,27 @@ mod sample_ops {
         ss: usize,
         ds: usize,
     ) {
+        #[cfg(target_arch = "x86_64")]
+        super::x64_cold::strided_copy(
+            src,
+            dst,
+            w,
+            h,
+            ss,
+            ds,
+            1,
+            2,
+            0,
+            super::x64_cold::gray_to_gray_alpha,
+        );
+        #[cfg(not(target_arch = "x86_64"))]
         for y in 0..h {
-            gray_to_gray_alpha_row_scalar(t, &src[y * ss..][..w], &mut dst[y * ds..][..w * 2]);
+            gray_to_gray_alpha_row_scalar(_t, &src[y * ss..][..w], &mut dst[y * ds..][..w * 2]);
         }
     }
+    #[inline(always)]
     pub(in crate::bytes) fn gray_alpha_to_gray_strided_scalar(
-        t: ScalarToken,
+        _t: ScalarToken,
         src: &[u8],
         dst: &mut [u8],
         w: usize,
@@ -897,8 +1153,22 @@ mod sample_ops {
         ss: usize,
         ds: usize,
     ) {
+        #[cfg(target_arch = "x86_64")]
+        super::x64_cold::strided_copy(
+            src,
+            dst,
+            w,
+            h,
+            ss,
+            ds,
+            2,
+            1,
+            0,
+            super::x64_cold::gray_alpha_to_gray,
+        );
+        #[cfg(not(target_arch = "x86_64"))]
         for y in 0..h {
-            gray_alpha_to_gray_row_scalar(t, &src[y * ss..][..w * 2], &mut dst[y * ds..][..w]);
+            gray_alpha_to_gray_row_scalar(_t, &src[y * ss..][..w * 2], &mut dst[y * ds..][..w]);
         }
     }
     pub(in crate::bytes) fn rgb_to_gray_identity_strided_scalar(
@@ -932,7 +1202,6 @@ mod sample_ops {
     // Weighted luma conversion row implementations (shared across matrices)
     // -----------------------------------------------------------------------
 
-    #[cfg_attr(target_arch = "x86_64", cold)]
     #[inline(never)]
     fn luma_3bpp_row(src: &[u8], dst: &mut [u8], weights: u32) {
         let w_r = (weights & 0xFF) as u16;
@@ -943,7 +1212,6 @@ mod sample_ops {
         }
     }
 
-    #[cfg_attr(target_arch = "x86_64", cold)]
     #[inline(never)]
     fn luma_4bpp_row(src: &[u8], dst: &mut [u8], weights: u32) {
         let w_r = (weights & 0xFF) as u16;
@@ -954,7 +1222,6 @@ mod sample_ops {
         }
     }
 
-    #[cfg_attr(target_arch = "x86_64", cold)]
     #[inline(never)]
     #[allow(clippy::too_many_arguments)]
     fn luma_3bpp_strided_row(
@@ -971,7 +1238,6 @@ mod sample_ops {
         }
     }
 
-    #[cfg_attr(target_arch = "x86_64", cold)]
     #[inline(never)]
     #[allow(clippy::too_many_arguments)]
     fn luma_4bpp_strided_row(

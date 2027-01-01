@@ -150,6 +150,7 @@ fn check_strided(
 // Utility
 // ===========================================================================
 
+#[cfg(not(target_arch = "x86_64"))]
 #[inline(always)]
 fn swap_br_pixel(pixel: [u8; 4]) -> [u8; 4] {
     let v = u32::from_le_bytes(pixel);
