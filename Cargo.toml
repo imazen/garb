@@ -1,6 +1,6 @@
 [package]
 name = "garb"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2024"
 rust-version = "1.89"
 authors = ["Lilith River <lilith@imazen.io>"]
@@ -18,8 +18,10 @@ exclude = [
     "CLAUDE.md",
     "README.md",
     "apidoc/",
+    "assets/",
     "benches/",
     "benchmarks/",
+    "codecov.yml",
     "examples/",
     "tests/",
     "docs/",

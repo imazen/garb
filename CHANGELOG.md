@@ -2,14 +2,16 @@
 
 ## [Unreleased]
 
+## [0.3.1] - 2027-01-01
+
 ### Added
 
 - AVX2 and Wasm128 SIMD kernels for `gray_to_rgb`, `gray_alpha_to_rgb`,
   `gray_to_gray_alpha`, and `gray_alpha_to_gray` (including `bgr` aliases and
   strided variants).
-- Table-driven permutation test coverage for all 168 `garb::bytes` functions
-  (contiguous and strided) with high-contrast channel inputs, misaligned
-  slices, padded strides, and destination canary guards.
+- Table-driven permutation test coverage for all 168 default-build
+  `garb::bytes` functions (contiguous and strided) with high-contrast channel
+  inputs, misaligned slices, padded strides, and destination canary guards.
 
 ### Changed
 
@@ -19,16 +21,19 @@
   x86-64, AArch64, and Wasm128 builds while preserving SSE2 autovectorization
   on non-AVX2 x86-64 CPUs.
 - Accelerated 3bpp→4bpp expansion on AVX2 (`shuf24` + overlapping SIMD tails)
-  and Wasm128 (48B→64B unrolled blocks with overlapping 16px tails),
-  4bpp→3bpp stripping on AVX2 (128B→96B direct unrolling) and Wasm128
-  (64B→48B direct stores without stack spills), 4bpp Wasm128 swizzles
-  (4×16B unrolling), 4bpp weighted luma on AVX2 (`vpmaddwd`), and
-  `convert_u8_to_u16` / `convert_u16_to_u8` on AVX2, NEON, and Wasm128.
+  and Wasm128 (48B→64B unrolled blocks with overlapping 16px tails and a
+  4-pixel fast path for short rows), 4bpp→3bpp stripping on AVX2 (128B→96B
+  direct unrolling) and Wasm128 (64B→48B direct stores without stack spills),
+  4bpp Wasm128 swizzles (4×16B unrolling), 4bpp weighted luma on AVX2
+  (`vpmaddwd`), and `convert_u8_to_u16` / `convert_u16_to_u8` on AVX2, NEON,
+  and Wasm128.
 
 ### Fixed
 
 - Disabled little-endian NEON byte-reinterpret kernels on big-endian AArch64
   (`aarch64_be`), forwarding to the endian-neutral scalar implementations.
+  (`premultiply_alpha_*_u8` can still return wrong results on `aarch64_be` due
+  to an upstream LLVM autovectorizer bug.)
 
 ## [0.3.0] - 2026-12-02
 

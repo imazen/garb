@@ -73,6 +73,9 @@ use neon::*;
 /// On big-endian AArch64 (`aarch64_be`), NEON cross-width `vreinterpretq_*` and
 /// little-endian lane masks assume little-endian byte order. Forward `incant!`'s
 /// `neon` tier to the endian-neutral scalar implementations.
+///
+/// Note: `premultiply_alpha_*_u8` uses `#[autoversion]` rather than this module,
+/// so it is not covered by this shim.
 #[cfg(all(target_arch = "aarch64", target_endian = "big"))]
 mod neon {
     use super::scalar::*;
