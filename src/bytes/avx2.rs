@@ -1571,96 +1571,183 @@ mod sample_ops {
     }
 
     // -----------------------------------------------------------------------
-    // Weighted luma — AVX2 rite row implementations
+    // Weighted luma — shared AVX2 kernels (4bpp vpmaddwd + 3bpp)
     // -----------------------------------------------------------------------
 
-    /// 4bpp→gray luma via 16-bit multiply. Processes 8 RGBA pixels per iteration.
+    /// 4bpp→gray luma via 16-bit `vpmaddwd`. Processes 16 RGBA/BGRA pixels per iter.
     ///
-    /// Uses channel extraction + u16 multiply instead of `maddubs` because weights
-    /// can exceed 127 (e.g. BT.709 green = 183) and `maddubs` treats the second
-    /// operand as signed i8.
+    /// `rb_w` packs `w0 | (w2 << 16)`; `ga_w` holds `w1` (high 16 bits = 0 to ignore alpha).
     #[rite]
-    pub(in crate::bytes) fn luma_4bpp_row_v3(
-        _t: X64V3Token,
-        src: &[u8],
-        dst: &mut [u8],
-        w0: u8,
-        w1: u8,
-        w2: u8,
-    ) {
-        let r_shuf = _mm256_set_epi8(
-            -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 12, 8, 4, 0, -1, -1, -1, -1, -1, -1,
-            -1, -1, -1, -1, -1, -1, 12, 8, 4, 0,
-        );
-        let g_shuf = _mm256_set_epi8(
-            -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 13, 9, 5, 1, -1, -1, -1, -1, -1, -1,
-            -1, -1, -1, -1, -1, -1, 13, 9, 5, 1,
-        );
-        let b_shuf = _mm256_set_epi8(
-            -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 14, 10, 6, 2, -1, -1, -1, -1, -1, -1,
-            -1, -1, -1, -1, -1, -1, 14, 10, 6, 2,
-        );
-        let w_r = _mm256_set1_epi16(w0 as i16);
-        let w_g = _mm256_set1_epi16(w1 as i16);
-        let w_b = _mm256_set1_epi16(w2 as i16);
-        let add128 = _mm256_set1_epi16(128);
-        let zero = _mm256_setzero_si256();
-
+    fn luma_4bpp_row_v3(_t: X64V3Token, src: &[u8], dst: &mut [u8], rb_w: i32, ga_w: i32) {
         let n = (src.len() / 4).min(dst.len());
-        let (s_chunks, s_rem) = src[..n * 4].as_chunks::<32>();
-        let (d_chunks, d_rem) = dst[..n].as_chunks_mut::<8>();
-        for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
-            let pixels = _mm256_loadu_si256(s);
+        if let Some(tail) = n.checked_sub(16) {
+            let w_rb = _mm256_set1_epi32(rb_w);
+            let w_ga = _mm256_set1_epi32(ga_w);
+            let mask_ff = _mm256_set1_epi16(0x00FF);
+            let add128 = _mm256_set1_epi32(128);
 
-            let r8 = _mm256_shuffle_epi8(pixels, r_shuf);
-            let g8 = _mm256_shuffle_epi8(pixels, g_shuf);
-            let b8 = _mm256_shuffle_epi8(pixels, b_shuf);
+            let (s64, _) = src[..n * 4].as_chunks::<64>();
+            let (d16, _) = dst[..n].as_chunks_mut::<16>();
+            let blocks = s64.len().min(d16.len());
+            for (s, d) in s64.iter().zip(d16.iter_mut()) {
+                let [s0, s1] = s.as_chunks::<32>().0 else {
+                    unreachable!()
+                };
+                let p0 = _mm256_loadu_si256(s0);
+                let p1 = _mm256_loadu_si256(s1);
 
-            let r16 = _mm256_unpacklo_epi8(r8, zero);
-            let g16 = _mm256_unpacklo_epi8(g8, zero);
-            let b16 = _mm256_unpacklo_epi8(b8, zero);
+                let rb0 = _mm256_and_si256(p0, mask_ff);
+                let ga0 = _mm256_srli_epi16::<8>(p0);
+                let sum0 = _mm256_add_epi32(
+                    _mm256_add_epi32(_mm256_madd_epi16(rb0, w_rb), _mm256_madd_epi16(ga0, w_ga)),
+                    add128,
+                );
+                let l0 = _mm256_srli_epi32::<8>(sum0);
 
-            let sum = _mm256_add_epi16(
-                _mm256_add_epi16(_mm256_mullo_epi16(r16, w_r), _mm256_mullo_epi16(g16, w_g)),
-                _mm256_add_epi16(_mm256_mullo_epi16(b16, w_b), add128),
-            );
+                let rb1 = _mm256_and_si256(p1, mask_ff);
+                let ga1 = _mm256_srli_epi16::<8>(p1);
+                let sum1 = _mm256_add_epi32(
+                    _mm256_add_epi32(_mm256_madd_epi16(rb1, w_rb), _mm256_madd_epi16(ga1, w_ga)),
+                    add128,
+                );
+                let l1 = _mm256_srli_epi32::<8>(sum1);
 
-            let shifted = _mm256_srli_epi16::<8>(sum);
-            let packed = _mm256_packus_epi16(shifted, zero);
+                let p16 = _mm256_permute4x64_epi64::<0xD8>(_mm256_packus_epi32(l0, l1));
+                let out = _mm_packus_epi16(
+                    _mm256_castsi256_si128(p16),
+                    _mm256_extracti128_si256::<1>(p16),
+                );
+                _mm_storeu_si128(d, out);
+            }
+            if blocks * 16 < n {
+                if let (Some(sl), Some(dl)) = (
+                    src.get(tail * 4..).and_then(|r| r.first_chunk::<64>()),
+                    dst.get_mut(tail..).and_then(|r| r.first_chunk_mut::<16>()),
+                ) {
+                    let [s0, s1] = sl.as_chunks::<32>().0 else {
+                        unreachable!()
+                    };
+                    let p0 = _mm256_loadu_si256(s0);
+                    let p1 = _mm256_loadu_si256(s1);
 
-            let lo = _mm256_extracti128_si256::<0>(packed);
-            let hi = _mm256_extracti128_si256::<1>(packed);
-            let combined = _mm_unpacklo_epi32(lo, hi);
-            let mut tmp = [0u8; 16];
-            _mm_storeu_si128(&mut tmp, combined);
-            d.copy_from_slice(&tmp[..8]);
-        }
-        for (px, d) in s_rem.as_chunks::<4>().0.iter().zip(d_rem.iter_mut()) {
-            *d = ((px[0] as u16 * w0 as u16
-                + px[1] as u16 * w1 as u16
-                + px[2] as u16 * w2 as u16
-                + 128)
-                >> 8) as u8;
+                    let rb0 = _mm256_and_si256(p0, mask_ff);
+                    let ga0 = _mm256_srli_epi16::<8>(p0);
+                    let sum0 = _mm256_add_epi32(
+                        _mm256_add_epi32(
+                            _mm256_madd_epi16(rb0, w_rb),
+                            _mm256_madd_epi16(ga0, w_ga),
+                        ),
+                        add128,
+                    );
+                    let l0 = _mm256_srli_epi32::<8>(sum0);
+
+                    let rb1 = _mm256_and_si256(p1, mask_ff);
+                    let ga1 = _mm256_srli_epi16::<8>(p1);
+                    let sum1 = _mm256_add_epi32(
+                        _mm256_add_epi32(
+                            _mm256_madd_epi16(rb1, w_rb),
+                            _mm256_madd_epi16(ga1, w_ga),
+                        ),
+                        add128,
+                    );
+                    let l1 = _mm256_srli_epi32::<8>(sum1);
+
+                    let p16 = _mm256_permute4x64_epi64::<0xD8>(_mm256_packus_epi32(l0, l1));
+                    let out = _mm_packus_epi16(
+                        _mm256_castsi256_si128(p16),
+                        _mm256_extracti128_si256::<1>(p16),
+                    );
+                    _mm_storeu_si128(dl, out);
+                }
+            }
+        } else {
+            let w0 = (rb_w & 0xFF) as u16;
+            let w1 = (ga_w & 0xFF) as u16;
+            let w2 = ((rb_w >> 16) & 0xFF) as u16;
+            for (px, d) in src[..n * 4]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(dst[..n].iter_mut())
+                .take(15)
+            {
+                *d = ((px[0] as u16 * w0 + px[1] as u16 * w1 + px[2] as u16 * w2 + 128) >> 8) as u8;
+            }
         }
     }
 
-    /// 3bpp→gray luma. Scalar fallback (3-byte stride is awkward for AVX2).
-    #[rite]
-    pub(in crate::bytes) fn luma_3bpp_row_v3(
-        _t: X64V3Token,
+    #[arcane]
+    fn luma_4bpp_v3(t: X64V3Token, src: &[u8], dst: &mut [u8], rb_w: i32, ga_w: i32) {
+        luma_4bpp_row_v3(t, src, dst, rb_w, ga_w);
+    }
+
+    #[arcane]
+    #[allow(clippy::too_many_arguments)]
+    fn luma_4bpp_strided_v3(
+        t: X64V3Token,
         src: &[u8],
         dst: &mut [u8],
-        w0: u8,
-        w1: u8,
-        w2: u8,
+        w: usize,
+        h: usize,
+        ss: usize,
+        ds: usize,
+        rb_w: i32,
+        ga_w: i32,
     ) {
+        strided_copy!(
+            |tok, sr, dr| luma_4bpp_row_v3(tok, sr, dr, rb_w, ga_w),
+            t,
+            src,
+            dst,
+            w,
+            h,
+            ss,
+            ds,
+            4,
+            1
+        );
+    }
+
+    /// 3bpp→gray luma with packed `weights = w0 | (w1 << 8) | (w2 << 16)`.
+    #[rite]
+    fn luma_3bpp_row_v3(_t: X64V3Token, src: &[u8], dst: &mut [u8], weights: u32) {
+        let w0 = (weights & 0xFF) as u16;
+        let w1 = ((weights >> 8) & 0xFF) as u16;
+        let w2 = ((weights >> 16) & 0xFF) as u16;
         for (px, d) in src.as_chunks::<3>().0.iter().zip(dst.iter_mut()) {
-            *d = ((px[0] as u16 * w0 as u16
-                + px[1] as u16 * w1 as u16
-                + px[2] as u16 * w2 as u16
-                + 128)
-                >> 8) as u8;
+            *d = ((px[0] as u16 * w0 + px[1] as u16 * w1 + px[2] as u16 * w2 + 128) >> 8) as u8;
         }
+    }
+
+    #[arcane]
+    fn luma_3bpp_v3(t: X64V3Token, src: &[u8], dst: &mut [u8], weights: u32) {
+        luma_3bpp_row_v3(t, src, dst, weights);
+    }
+
+    #[arcane]
+    #[allow(clippy::too_many_arguments)]
+    fn luma_3bpp_strided_v3(
+        t: X64V3Token,
+        src: &[u8],
+        dst: &mut [u8],
+        w: usize,
+        h: usize,
+        ss: usize,
+        ds: usize,
+        weights: u32,
+    ) {
+        strided_copy!(
+            |tok, sr, dr| luma_3bpp_row_v3(tok, sr, dr, weights),
+            t,
+            src,
+            dst,
+            w,
+            h,
+            ss,
+            ds,
+            3,
+            1
+        );
     }
 
     macro_rules! luma_v3_wrappers {
@@ -1671,23 +1758,33 @@ mod sample_ops {
             $rgba_impl:ident, $rgba_strided:ident;
             $bgra_impl:ident, $bgra_strided:ident;
         ) => {
-            #[arcane]
+            #[inline(always)]
             pub(in crate::bytes) fn $rgb_impl(t: X64V3Token, s: &[u8], d: &mut [u8]) {
-                luma_3bpp_row_v3(t, s, d, $r, $g, $b);
+                luma_3bpp_v3(
+                    t,
+                    s,
+                    d,
+                    ($r as u32) | (($g as u32) << 8) | (($b as u32) << 16),
+                );
             }
-            #[arcane]
+            #[inline(always)]
             pub(in crate::bytes) fn $bgr_impl(t: X64V3Token, s: &[u8], d: &mut [u8]) {
-                luma_3bpp_row_v3(t, s, d, $b, $g, $r);
+                luma_3bpp_v3(
+                    t,
+                    s,
+                    d,
+                    ($b as u32) | (($g as u32) << 8) | (($r as u32) << 16),
+                );
             }
-            #[arcane]
+            #[inline(always)]
             pub(in crate::bytes) fn $rgba_impl(t: X64V3Token, s: &[u8], d: &mut [u8]) {
-                luma_4bpp_row_v3(t, s, d, $r, $g, $b);
+                luma_4bpp_v3(t, s, d, ($r as i32) | (($b as i32) << 16), $g as i32);
             }
-            #[arcane]
+            #[inline(always)]
             pub(in crate::bytes) fn $bgra_impl(t: X64V3Token, s: &[u8], d: &mut [u8]) {
-                luma_4bpp_row_v3(t, s, d, $b, $g, $r);
+                luma_4bpp_v3(t, s, d, ($b as i32) | (($r as i32) << 16), $g as i32);
             }
-            #[arcane]
+            #[inline(always)]
             pub(in crate::bytes) fn $rgb_strided(
                 t: X64V3Token,
                 src: &[u8],
@@ -1697,8 +1794,7 @@ mod sample_ops {
                 ss: usize,
                 ds: usize,
             ) {
-                strided_copy!(
-                    |tok, sr, dr| luma_3bpp_row_v3(tok, sr, dr, $r, $g, $b),
+                luma_3bpp_strided_v3(
                     t,
                     src,
                     dst,
@@ -1706,11 +1802,10 @@ mod sample_ops {
                     h,
                     ss,
                     ds,
-                    3,
-                    1
+                    ($r as u32) | (($g as u32) << 8) | (($b as u32) << 16),
                 );
             }
-            #[arcane]
+            #[inline(always)]
             pub(in crate::bytes) fn $bgr_strided(
                 t: X64V3Token,
                 src: &[u8],
@@ -1720,8 +1815,7 @@ mod sample_ops {
                 ss: usize,
                 ds: usize,
             ) {
-                strided_copy!(
-                    |tok, sr, dr| luma_3bpp_row_v3(tok, sr, dr, $b, $g, $r),
+                luma_3bpp_strided_v3(
                     t,
                     src,
                     dst,
@@ -1729,11 +1823,10 @@ mod sample_ops {
                     h,
                     ss,
                     ds,
-                    3,
-                    1
+                    ($b as u32) | (($g as u32) << 8) | (($r as u32) << 16),
                 );
             }
-            #[arcane]
+            #[inline(always)]
             pub(in crate::bytes) fn $rgba_strided(
                 t: X64V3Token,
                 src: &[u8],
@@ -1743,8 +1836,7 @@ mod sample_ops {
                 ss: usize,
                 ds: usize,
             ) {
-                strided_copy!(
-                    |tok, sr, dr| luma_4bpp_row_v3(tok, sr, dr, $r, $g, $b),
+                luma_4bpp_strided_v3(
                     t,
                     src,
                     dst,
@@ -1752,11 +1844,11 @@ mod sample_ops {
                     h,
                     ss,
                     ds,
-                    4,
-                    1
+                    ($r as i32) | (($b as i32) << 16),
+                    $g as i32,
                 );
             }
-            #[arcane]
+            #[inline(always)]
             pub(in crate::bytes) fn $bgra_strided(
                 t: X64V3Token,
                 src: &[u8],
@@ -1766,8 +1858,7 @@ mod sample_ops {
                 ss: usize,
                 ds: usize,
             ) {
-                strided_copy!(
-                    |tok, sr, dr| luma_4bpp_row_v3(tok, sr, dr, $b, $g, $r),
+                luma_4bpp_strided_v3(
                     t,
                     src,
                     dst,
@@ -1775,8 +1866,8 @@ mod sample_ops {
                     h,
                     ss,
                     ds,
-                    4,
-                    1
+                    ($b as i32) | (($r as i32) << 16),
+                    $g as i32,
                 );
             }
         };

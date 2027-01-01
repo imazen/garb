@@ -929,20 +929,62 @@ mod sample_ops {
     }
 
     // -----------------------------------------------------------------------
-    // Weighted luma conversion row implementations
+    // Weighted luma conversion row implementations (shared across matrices)
     // -----------------------------------------------------------------------
 
-    #[inline(always)]
-    fn luma_3bpp_row(src: &[u8], dst: &mut [u8], w_r: u16, w_g: u16, w_b: u16) {
+    #[cfg_attr(target_arch = "x86_64", cold)]
+    #[inline(never)]
+    fn luma_3bpp_row(src: &[u8], dst: &mut [u8], weights: u32) {
+        let w_r = (weights & 0xFF) as u16;
+        let w_g = ((weights >> 8) & 0xFF) as u16;
+        let w_b = ((weights >> 16) & 0xFF) as u16;
         for (px, d) in src.as_chunks::<3>().0.iter().zip(dst.iter_mut()) {
             *d = ((px[0] as u16 * w_r + px[1] as u16 * w_g + px[2] as u16 * w_b + 128) >> 8) as u8;
         }
     }
 
-    #[inline(always)]
-    fn luma_4bpp_row(src: &[u8], dst: &mut [u8], w_r: u16, w_g: u16, w_b: u16) {
+    #[cfg_attr(target_arch = "x86_64", cold)]
+    #[inline(never)]
+    fn luma_4bpp_row(src: &[u8], dst: &mut [u8], weights: u32) {
+        let w_r = (weights & 0xFF) as u16;
+        let w_g = ((weights >> 8) & 0xFF) as u16;
+        let w_b = ((weights >> 16) & 0xFF) as u16;
         for (px, d) in src.as_chunks::<4>().0.iter().zip(dst.iter_mut()) {
             *d = ((px[0] as u16 * w_r + px[1] as u16 * w_g + px[2] as u16 * w_b + 128) >> 8) as u8;
+        }
+    }
+
+    #[cfg_attr(target_arch = "x86_64", cold)]
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn luma_3bpp_strided_row(
+        src: &[u8],
+        dst: &mut [u8],
+        w: usize,
+        h: usize,
+        ss: usize,
+        ds: usize,
+        weights: u32,
+    ) {
+        for y in 0..h {
+            luma_3bpp_row(&src[y * ss..][..w * 3], &mut dst[y * ds..][..w], weights);
+        }
+    }
+
+    #[cfg_attr(target_arch = "x86_64", cold)]
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn luma_4bpp_strided_row(
+        src: &[u8],
+        dst: &mut [u8],
+        w: usize,
+        h: usize,
+        ss: usize,
+        ds: usize,
+        weights: u32,
+    ) {
+        for y in 0..h {
+            luma_4bpp_row(&src[y * ss..][..w * 4], &mut dst[y * ds..][..w], weights);
         }
     }
 
@@ -954,35 +996,41 @@ mod sample_ops {
             $rgba_row:ident, $rgba_impl:ident, $rgba_strided:ident;
             $bgra_row:ident, $bgra_impl:ident, $bgra_strided:ident;
         ) => {
-            // Row impls
+            #[inline(always)]
             pub(in crate::bytes) fn $rgb_row(_t: ScalarToken, s: &[u8], d: &mut [u8]) {
-                luma_3bpp_row(s, d, $r, $g, $b);
+                luma_3bpp_row(s, d, ($r as u32) | (($g as u32) << 8) | (($b as u32) << 16));
             }
+            #[inline(always)]
             pub(in crate::bytes) fn $bgr_row(_t: ScalarToken, s: &[u8], d: &mut [u8]) {
-                luma_3bpp_row(s, d, $b, $g, $r);
+                luma_3bpp_row(s, d, ($b as u32) | (($g as u32) << 8) | (($r as u32) << 16));
             }
+            #[inline(always)]
             pub(in crate::bytes) fn $rgba_row(_t: ScalarToken, s: &[u8], d: &mut [u8]) {
-                luma_4bpp_row(s, d, $r, $g, $b);
+                luma_4bpp_row(s, d, ($r as u32) | (($g as u32) << 8) | (($b as u32) << 16));
             }
+            #[inline(always)]
             pub(in crate::bytes) fn $bgra_row(_t: ScalarToken, s: &[u8], d: &mut [u8]) {
-                luma_4bpp_row(s, d, $b, $g, $r);
+                luma_4bpp_row(s, d, ($b as u32) | (($g as u32) << 8) | (($r as u32) << 16));
             }
-            // Contiguous wrappers
+            #[inline(always)]
             pub(in crate::bytes) fn $rgb_impl(t: ScalarToken, s: &[u8], d: &mut [u8]) {
                 $rgb_row(t, s, d);
             }
+            #[inline(always)]
             pub(in crate::bytes) fn $bgr_impl(t: ScalarToken, s: &[u8], d: &mut [u8]) {
                 $bgr_row(t, s, d);
             }
+            #[inline(always)]
             pub(in crate::bytes) fn $rgba_impl(t: ScalarToken, s: &[u8], d: &mut [u8]) {
                 $rgba_row(t, s, d);
             }
+            #[inline(always)]
             pub(in crate::bytes) fn $bgra_impl(t: ScalarToken, s: &[u8], d: &mut [u8]) {
                 $bgra_row(t, s, d);
             }
-            // Strided wrappers
+            #[inline(always)]
             pub(in crate::bytes) fn $rgb_strided(
-                t: ScalarToken,
+                _t: ScalarToken,
                 src: &[u8],
                 dst: &mut [u8],
                 w: usize,
@@ -990,12 +1038,19 @@ mod sample_ops {
                 ss: usize,
                 ds: usize,
             ) {
-                for y in 0..h {
-                    $rgb_row(t, &src[y * ss..][..w * 3], &mut dst[y * ds..][..w]);
-                }
+                luma_3bpp_strided_row(
+                    src,
+                    dst,
+                    w,
+                    h,
+                    ss,
+                    ds,
+                    ($r as u32) | (($g as u32) << 8) | (($b as u32) << 16),
+                );
             }
+            #[inline(always)]
             pub(in crate::bytes) fn $bgr_strided(
-                t: ScalarToken,
+                _t: ScalarToken,
                 src: &[u8],
                 dst: &mut [u8],
                 w: usize,
@@ -1003,12 +1058,19 @@ mod sample_ops {
                 ss: usize,
                 ds: usize,
             ) {
-                for y in 0..h {
-                    $bgr_row(t, &src[y * ss..][..w * 3], &mut dst[y * ds..][..w]);
-                }
+                luma_3bpp_strided_row(
+                    src,
+                    dst,
+                    w,
+                    h,
+                    ss,
+                    ds,
+                    ($b as u32) | (($g as u32) << 8) | (($r as u32) << 16),
+                );
             }
+            #[inline(always)]
             pub(in crate::bytes) fn $rgba_strided(
-                t: ScalarToken,
+                _t: ScalarToken,
                 src: &[u8],
                 dst: &mut [u8],
                 w: usize,
@@ -1016,12 +1078,19 @@ mod sample_ops {
                 ss: usize,
                 ds: usize,
             ) {
-                for y in 0..h {
-                    $rgba_row(t, &src[y * ss..][..w * 4], &mut dst[y * ds..][..w]);
-                }
+                luma_4bpp_strided_row(
+                    src,
+                    dst,
+                    w,
+                    h,
+                    ss,
+                    ds,
+                    ($r as u32) | (($g as u32) << 8) | (($b as u32) << 16),
+                );
             }
+            #[inline(always)]
             pub(in crate::bytes) fn $bgra_strided(
-                t: ScalarToken,
+                _t: ScalarToken,
                 src: &[u8],
                 dst: &mut [u8],
                 w: usize,
@@ -1029,9 +1098,15 @@ mod sample_ops {
                 ss: usize,
                 ds: usize,
             ) {
-                for y in 0..h {
-                    $bgra_row(t, &src[y * ss..][..w * 4], &mut dst[y * ds..][..w]);
-                }
+                luma_4bpp_strided_row(
+                    src,
+                    dst,
+                    w,
+                    h,
+                    ss,
+                    ds,
+                    ($b as u32) | (($g as u32) << 8) | (($r as u32) << 16),
+                );
             }
         };
     }
