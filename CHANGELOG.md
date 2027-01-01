@@ -1,5 +1,27 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- AVX2 and Wasm128 SIMD kernels for `gray_to_rgb`, `gray_alpha_to_rgb`,
+  `gray_to_gray_alpha`, and `gray_alpha_to_gray` (including `bgr` aliases and
+  strided variants).
+- Table-driven permutation test coverage for all 168 `garb::bytes` functions
+  (contiguous and strided) with high-contrast channel inputs, misaligned
+  slices, padded strides, and destination canary guards.
+
+### Changed
+
+- Shared SIMD row kernels across swizzle, alpha-fill, 3↔4 expand/strip,
+  gray→4bpp, and weighted luma variants, and outlined x86-64 non-AVX2 scalar
+  fallbacks with compile-time channel positions. Reduces code size across
+  x86-64, AArch64, and Wasm128 builds while preserving SSE2 autovectorization
+  on non-AVX2 x86-64 CPUs.
+- Accelerated 4bpp→3bpp stripping on AVX2 (`shuf24` + 128B→96B unrolling),
+  4bpp weighted luma on AVX2 (`vpmaddwd`), and `convert_u8_to_u16` /
+  `convert_u16_to_u8` on AVX2, NEON, and Wasm128.
+
 ## [0.3.0] - 2026-12-02
 
 ### Removed

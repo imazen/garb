@@ -1200,9 +1200,19 @@ mod sample_ops {
     // Depth conversions — AVX2 rite row implementations
     // -----------------------------------------------------------------------
 
+    #[rite]
+    fn convert_u8_to_u16_16_v3(_t: X64V3Token, s16: &[u8; 16], d32: &mut [u8; 32]) {
+        let v = _mm_loadu_si128(s16);
+        let [d0, d1] = d32.as_chunks_mut::<16>().0 else {
+            unreachable!()
+        };
+        _mm_storeu_si128(d0, _mm_unpacklo_epi8(v, v));
+        _mm_storeu_si128(d1, _mm_unpackhi_epi8(v, v));
+    }
+
     /// u8 → u16 via byte duplication (`v * 257 == (v << 8) | v`). 32 elements/iter.
     #[rite]
-    pub(in crate::bytes) fn convert_u8_to_u16_row_v3(_t: X64V3Token, src: &[u8], dst: &mut [u8]) {
+    pub(in crate::bytes) fn convert_u8_to_u16_row_v3(t: X64V3Token, src: &[u8], dst: &mut [u8]) {
         let n = src.len().min(dst.len() / 2);
         if let Some(tail) = n.checked_sub(16) {
             let (s32, _) = src[..n].as_chunks::<32>();
@@ -1228,12 +1238,7 @@ mod sample_ops {
                         .and_then(|r| r.first_chunk_mut::<32>()),
                 )
             {
-                let v = _mm_loadu_si128(s16);
-                let [d0, d1] = d32.as_chunks_mut::<16>().0 else {
-                    unreachable!()
-                };
-                _mm_storeu_si128(d0, _mm_unpacklo_epi8(v, v));
-                _mm_storeu_si128(d1, _mm_unpackhi_epi8(v, v));
+                convert_u8_to_u16_16_v3(t, s16, d32);
                 done += 16;
             }
             if done < n
@@ -1243,12 +1248,7 @@ mod sample_ops {
                         .and_then(|r| r.first_chunk_mut::<32>()),
                 )
             {
-                let v = _mm_loadu_si128(s16);
-                let [d0, d1] = d32.as_chunks_mut::<16>().0 else {
-                    unreachable!()
-                };
-                _mm_storeu_si128(d0, _mm_unpacklo_epi8(v, v));
-                _mm_storeu_si128(d1, _mm_unpackhi_epi8(v, v));
+                convert_u8_to_u16_16_v3(t, s16, d32);
             }
         } else {
             for (&s, d) in src[..n]
@@ -1261,10 +1261,24 @@ mod sample_ops {
         }
     }
 
+    #[rite]
+    fn convert_u16_to_u8_16_v3(
+        _t: X64V3Token,
+        s32: &[u8; 32],
+        d16: &mut [u8; 16],
+        mul_ff01: __m256i,
+        add128: __m256i,
+    ) {
+        let v = _mm256_loadu_si256(s32);
+        let r = _mm256_srli_epi16::<8>(_mm256_add_epi16(_mm256_mulhi_epu16(v, mul_ff01), add128));
+        let packed = _mm256_permute4x64_epi64::<0xD8>(_mm256_packus_epi16(r, r));
+        _mm_storeu_si128(d16, _mm256_castsi256_si128(packed));
+    }
+
     /// u16 → u8 rounded to nearest: `((mulhi_u16(v, 0xFF01) + 128) >> 8) == (v + 128) / 257`
     /// (exact for all 65,536 u16 values). 32 elements/iter + overlapping 16-element tail.
     #[rite]
-    pub(in crate::bytes) fn convert_u16_to_u8_row_v3(_t: X64V3Token, src: &[u8], dst: &mut [u8]) {
+    pub(in crate::bytes) fn convert_u16_to_u8_row_v3(t: X64V3Token, src: &[u8], dst: &mut [u8]) {
         let mul_ff01 = _mm256_set1_epi16(0xFF01u16 as i16);
         let add128 = _mm256_set1_epi16(128);
         let n = (src.len() / 2).min(dst.len());
@@ -1296,13 +1310,7 @@ mod sample_ops {
                     dst.get_mut(done..).and_then(|r| r.first_chunk_mut::<16>()),
                 )
             {
-                let v = _mm256_loadu_si256(s32);
-                let r = _mm256_srli_epi16::<8>(_mm256_add_epi16(
-                    _mm256_mulhi_epu16(v, mul_ff01),
-                    add128,
-                ));
-                let packed = _mm256_permute4x64_epi64::<0xD8>(_mm256_packus_epi16(r, r));
-                _mm_storeu_si128(d16, _mm256_castsi256_si128(packed));
+                convert_u16_to_u8_16_v3(t, s32, d16, mul_ff01, add128);
                 done += 16;
             }
             if done < n
@@ -1311,13 +1319,7 @@ mod sample_ops {
                     dst.get_mut(tail..).and_then(|r| r.first_chunk_mut::<16>()),
                 )
             {
-                let v = _mm256_loadu_si256(s32);
-                let r = _mm256_srli_epi16::<8>(_mm256_add_epi16(
-                    _mm256_mulhi_epu16(v, mul_ff01),
-                    add128,
-                ));
-                let packed = _mm256_permute4x64_epi64::<0xD8>(_mm256_packus_epi16(r, r));
-                _mm_storeu_si128(d16, _mm256_castsi256_si128(packed));
+                convert_u16_to_u8_16_v3(t, s32, d16, mul_ff01, add128);
             }
         } else {
             for (s, d) in src[..n * 2]
@@ -1345,7 +1347,24 @@ mod sample_ops {
     const GA_EVEN_SHUF: [i8; 16] = [0, 2, 4, 6, 8, 10, 12, 14, -1, -1, -1, -1, -1, -1, -1, -1];
 
     #[rite]
-    pub(in crate::bytes) fn gray_to_rgb_row_v3(_t: X64V3Token, src: &[u8], dst: &mut [u8]) {
+    fn store_gray16_as_rgb_v3(
+        _t: X64V3Token,
+        g: __m128i,
+        d48: &mut [u8; 48],
+        m0: __m128i,
+        m1: __m128i,
+        m2: __m128i,
+    ) {
+        let [d0, d1, d2] = d48.as_chunks_mut::<16>().0 else {
+            unreachable!()
+        };
+        _mm_storeu_si128(d0, _mm_shuffle_epi8(g, m0));
+        _mm_storeu_si128(d1, _mm_shuffle_epi8(g, m1));
+        _mm_storeu_si128(d2, _mm_shuffle_epi8(g, m2));
+    }
+
+    #[rite]
+    pub(in crate::bytes) fn gray_to_rgb_row_v3(t: X64V3Token, src: &[u8], dst: &mut [u8]) {
         let n = src.len().min(dst.len() / 3);
         if let Some(tail) = n.checked_sub(16) {
             let m0 = _mm_loadu_si128(&GRAY_TO_RGB_M0);
@@ -1355,13 +1374,7 @@ mod sample_ops {
             let (d48, _) = dst[..n * 3].as_chunks_mut::<48>();
             let blocks = s16.len().min(d48.len());
             for (s, d) in s16.iter().zip(d48.iter_mut()) {
-                let g = _mm_loadu_si128(s);
-                let [d0, d1, d2] = d.as_chunks_mut::<16>().0 else {
-                    unreachable!()
-                };
-                _mm_storeu_si128(d0, _mm_shuffle_epi8(g, m0));
-                _mm_storeu_si128(d1, _mm_shuffle_epi8(g, m1));
-                _mm_storeu_si128(d2, _mm_shuffle_epi8(g, m2));
+                store_gray16_as_rgb_v3(t, _mm_loadu_si128(s), d, m0, m1, m2);
             }
             if blocks * 16 < n
                 && let (Some(sl), Some(dl)) = (
@@ -1370,13 +1383,7 @@ mod sample_ops {
                         .and_then(|r| r.first_chunk_mut::<48>()),
                 )
             {
-                let g = _mm_loadu_si128(sl);
-                let [d0, d1, d2] = dl.as_chunks_mut::<16>().0 else {
-                    unreachable!()
-                };
-                _mm_storeu_si128(d0, _mm_shuffle_epi8(g, m0));
-                _mm_storeu_si128(d1, _mm_shuffle_epi8(g, m1));
-                _mm_storeu_si128(d2, _mm_shuffle_epi8(g, m2));
+                store_gray16_as_rgb_v3(t, _mm_loadu_si128(sl), dl, m0, m1, m2);
             }
         } else {
             for (&g, d) in src[..n]
@@ -1390,7 +1397,25 @@ mod sample_ops {
     }
 
     #[rite]
-    pub(in crate::bytes) fn gray_alpha_to_rgb_row_v3(_t: X64V3Token, src: &[u8], dst: &mut [u8]) {
+    fn gray_alpha_to_rgb_16_v3(
+        t: X64V3Token,
+        s32: &[u8; 32],
+        d48: &mut [u8; 48],
+        even: __m128i,
+        m0: __m128i,
+        m1: __m128i,
+        m2: __m128i,
+    ) {
+        let [s0, s1] = s32.as_chunks::<16>().0 else {
+            unreachable!()
+        };
+        let lo = _mm_shuffle_epi8(_mm_loadu_si128(s0), even);
+        let hi = _mm_shuffle_epi8(_mm_loadu_si128(s1), even);
+        store_gray16_as_rgb_v3(t, _mm_unpacklo_epi64(lo, hi), d48, m0, m1, m2);
+    }
+
+    #[rite]
+    pub(in crate::bytes) fn gray_alpha_to_rgb_row_v3(t: X64V3Token, src: &[u8], dst: &mut [u8]) {
         let n = (src.len() / 2).min(dst.len() / 3);
         if let Some(tail) = n.checked_sub(16) {
             let even = _mm_loadu_si128(&GA_EVEN_SHUF);
@@ -1401,18 +1426,7 @@ mod sample_ops {
             let (d48, _) = dst[..n * 3].as_chunks_mut::<48>();
             let blocks = s32.len().min(d48.len());
             for (s, d) in s32.iter().zip(d48.iter_mut()) {
-                let [s0, s1] = s.as_chunks::<16>().0 else {
-                    unreachable!()
-                };
-                let lo = _mm_shuffle_epi8(_mm_loadu_si128(s0), even);
-                let hi = _mm_shuffle_epi8(_mm_loadu_si128(s1), even);
-                let g = _mm_unpacklo_epi64(lo, hi);
-                let [d0, d1, d2] = d.as_chunks_mut::<16>().0 else {
-                    unreachable!()
-                };
-                _mm_storeu_si128(d0, _mm_shuffle_epi8(g, m0));
-                _mm_storeu_si128(d1, _mm_shuffle_epi8(g, m1));
-                _mm_storeu_si128(d2, _mm_shuffle_epi8(g, m2));
+                gray_alpha_to_rgb_16_v3(t, s, d, even, m0, m1, m2);
             }
             if blocks * 16 < n
                 && let (Some(sl), Some(dl)) = (
@@ -1421,18 +1435,7 @@ mod sample_ops {
                         .and_then(|r| r.first_chunk_mut::<48>()),
                 )
             {
-                let [s0, s1] = sl.as_chunks::<16>().0 else {
-                    unreachable!()
-                };
-                let lo = _mm_shuffle_epi8(_mm_loadu_si128(s0), even);
-                let hi = _mm_shuffle_epi8(_mm_loadu_si128(s1), even);
-                let g = _mm_unpacklo_epi64(lo, hi);
-                let [d0, d1, d2] = dl.as_chunks_mut::<16>().0 else {
-                    unreachable!()
-                };
-                _mm_storeu_si128(d0, _mm_shuffle_epi8(g, m0));
-                _mm_storeu_si128(d1, _mm_shuffle_epi8(g, m1));
-                _mm_storeu_si128(d2, _mm_shuffle_epi8(g, m2));
+                gray_alpha_to_rgb_16_v3(t, sl, dl, even, m0, m1, m2);
             }
         } else {
             for (ga, d) in src[..n * 2]
@@ -1449,7 +1452,22 @@ mod sample_ops {
     }
 
     #[rite]
-    pub(in crate::bytes) fn gray_to_gray_alpha_row_v3(_t: X64V3Token, src: &[u8], dst: &mut [u8]) {
+    fn gray_to_gray_alpha_16_v3(
+        _t: X64V3Token,
+        s16: &[u8; 16],
+        d32: &mut [u8; 32],
+        ff128: __m128i,
+    ) {
+        let v = _mm_loadu_si128(s16);
+        let [d0, d1] = d32.as_chunks_mut::<16>().0 else {
+            unreachable!()
+        };
+        _mm_storeu_si128(d0, _mm_unpacklo_epi8(v, ff128));
+        _mm_storeu_si128(d1, _mm_unpackhi_epi8(v, ff128));
+    }
+
+    #[rite]
+    pub(in crate::bytes) fn gray_to_gray_alpha_row_v3(t: X64V3Token, src: &[u8], dst: &mut [u8]) {
         let n = src.len().min(dst.len() / 2);
         if let Some(tail) = n.checked_sub(16) {
             let ff = _mm256_set1_epi8(-1);
@@ -1477,12 +1495,7 @@ mod sample_ops {
                         .and_then(|r| r.first_chunk_mut::<32>()),
                 )
             {
-                let v = _mm_loadu_si128(s16);
-                let [d0, d1] = d32.as_chunks_mut::<16>().0 else {
-                    unreachable!()
-                };
-                _mm_storeu_si128(d0, _mm_unpacklo_epi8(v, ff128));
-                _mm_storeu_si128(d1, _mm_unpackhi_epi8(v, ff128));
+                gray_to_gray_alpha_16_v3(t, s16, d32, ff128);
                 done += 16;
             }
             if done < n
@@ -1492,12 +1505,7 @@ mod sample_ops {
                         .and_then(|r| r.first_chunk_mut::<32>()),
                 )
             {
-                let v = _mm_loadu_si128(s16);
-                let [d0, d1] = d32.as_chunks_mut::<16>().0 else {
-                    unreachable!()
-                };
-                _mm_storeu_si128(d0, _mm_unpacklo_epi8(v, ff128));
-                _mm_storeu_si128(d1, _mm_unpackhi_epi8(v, ff128));
+                gray_to_gray_alpha_16_v3(t, s16, d32, ff128);
             }
         } else {
             for (&g, d) in src[..n]
@@ -1511,7 +1519,22 @@ mod sample_ops {
     }
 
     #[rite]
-    pub(in crate::bytes) fn gray_alpha_to_gray_row_v3(_t: X64V3Token, src: &[u8], dst: &mut [u8]) {
+    fn gray_alpha_to_gray_16_v3(
+        _t: X64V3Token,
+        s32: &[u8; 32],
+        d16: &mut [u8; 16],
+        mask_even128: __m128i,
+    ) {
+        let [s0, s1] = s32.as_chunks::<16>().0 else {
+            unreachable!()
+        };
+        let e0 = _mm_and_si128(_mm_loadu_si128(s0), mask_even128);
+        let e1 = _mm_and_si128(_mm_loadu_si128(s1), mask_even128);
+        _mm_storeu_si128(d16, _mm_packus_epi16(e0, e1));
+    }
+
+    #[rite]
+    pub(in crate::bytes) fn gray_alpha_to_gray_row_v3(t: X64V3Token, src: &[u8], dst: &mut [u8]) {
         let n = (src.len() / 2).min(dst.len());
         if let Some(tail) = n.checked_sub(16) {
             let mask_even = _mm256_set1_epi16(0x00FF);
@@ -1535,12 +1558,7 @@ mod sample_ops {
                     dst.get_mut(done..).and_then(|r| r.first_chunk_mut::<16>()),
                 )
             {
-                let [s0, s1] = s32.as_chunks::<16>().0 else {
-                    unreachable!()
-                };
-                let e0 = _mm_and_si128(_mm_loadu_si128(s0), mask_even128);
-                let e1 = _mm_and_si128(_mm_loadu_si128(s1), mask_even128);
-                _mm_storeu_si128(d16, _mm_packus_epi16(e0, e1));
+                gray_alpha_to_gray_16_v3(t, s32, d16, mask_even128);
                 done += 16;
             }
             if done < n
@@ -1549,12 +1567,7 @@ mod sample_ops {
                     dst.get_mut(tail..).and_then(|r| r.first_chunk_mut::<16>()),
                 )
             {
-                let [s0, s1] = s32.as_chunks::<16>().0 else {
-                    unreachable!()
-                };
-                let e0 = _mm_and_si128(_mm_loadu_si128(s0), mask_even128);
-                let e1 = _mm_and_si128(_mm_loadu_si128(s1), mask_even128);
-                _mm_storeu_si128(d16, _mm_packus_epi16(e0, e1));
+                gray_alpha_to_gray_16_v3(t, s32, d16, mask_even128);
             }
         } else {
             for (ga, d) in src[..n * 2]
@@ -1573,11 +1586,51 @@ mod sample_ops {
     // Weighted luma — shared AVX2 kernels (4bpp vpmaddwd + 3bpp)
     // -----------------------------------------------------------------------
 
+    #[rite]
+    fn luma_4bpp_16_v3(
+        _t: X64V3Token,
+        s64: &[u8; 64],
+        d16: &mut [u8; 16],
+        w_rb: __m256i,
+        w_ga: __m256i,
+        mask_ff: __m256i,
+        add128: __m256i,
+    ) {
+        let [s0, s1] = s64.as_chunks::<32>().0 else {
+            unreachable!()
+        };
+        let p0 = _mm256_loadu_si256(s0);
+        let p1 = _mm256_loadu_si256(s1);
+
+        let rb0 = _mm256_and_si256(p0, mask_ff);
+        let ga0 = _mm256_srli_epi16::<8>(p0);
+        let sum0 = _mm256_add_epi32(
+            _mm256_add_epi32(_mm256_madd_epi16(rb0, w_rb), _mm256_madd_epi16(ga0, w_ga)),
+            add128,
+        );
+        let l0 = _mm256_srli_epi32::<8>(sum0);
+
+        let rb1 = _mm256_and_si256(p1, mask_ff);
+        let ga1 = _mm256_srli_epi16::<8>(p1);
+        let sum1 = _mm256_add_epi32(
+            _mm256_add_epi32(_mm256_madd_epi16(rb1, w_rb), _mm256_madd_epi16(ga1, w_ga)),
+            add128,
+        );
+        let l1 = _mm256_srli_epi32::<8>(sum1);
+
+        let p16 = _mm256_permute4x64_epi64::<0xD8>(_mm256_packus_epi32(l0, l1));
+        let out = _mm_packus_epi16(
+            _mm256_castsi256_si128(p16),
+            _mm256_extracti128_si256::<1>(p16),
+        );
+        _mm_storeu_si128(d16, out);
+    }
+
     /// 4bpp→gray luma via 16-bit `vpmaddwd`. Processes 16 RGBA/BGRA pixels per iter.
     ///
     /// `rb_w` packs `w0 | (w2 << 16)`; `ga_w` holds `w1` (high 16 bits = 0 to ignore alpha).
     #[rite]
-    fn luma_4bpp_row_v3(_t: X64V3Token, src: &[u8], dst: &mut [u8], rb_w: i32, ga_w: i32) {
+    fn luma_4bpp_row_v3(t: X64V3Token, src: &[u8], dst: &mut [u8], rb_w: i32, ga_w: i32) {
         let n = (src.len() / 4).min(dst.len());
         if let Some(tail) = n.checked_sub(16) {
             let w_rb = _mm256_set1_epi32(rb_w);
@@ -1589,34 +1642,7 @@ mod sample_ops {
             let (d16, _) = dst[..n].as_chunks_mut::<16>();
             let blocks = s64.len().min(d16.len());
             for (s, d) in s64.iter().zip(d16.iter_mut()) {
-                let [s0, s1] = s.as_chunks::<32>().0 else {
-                    unreachable!()
-                };
-                let p0 = _mm256_loadu_si256(s0);
-                let p1 = _mm256_loadu_si256(s1);
-
-                let rb0 = _mm256_and_si256(p0, mask_ff);
-                let ga0 = _mm256_srli_epi16::<8>(p0);
-                let sum0 = _mm256_add_epi32(
-                    _mm256_add_epi32(_mm256_madd_epi16(rb0, w_rb), _mm256_madd_epi16(ga0, w_ga)),
-                    add128,
-                );
-                let l0 = _mm256_srli_epi32::<8>(sum0);
-
-                let rb1 = _mm256_and_si256(p1, mask_ff);
-                let ga1 = _mm256_srli_epi16::<8>(p1);
-                let sum1 = _mm256_add_epi32(
-                    _mm256_add_epi32(_mm256_madd_epi16(rb1, w_rb), _mm256_madd_epi16(ga1, w_ga)),
-                    add128,
-                );
-                let l1 = _mm256_srli_epi32::<8>(sum1);
-
-                let p16 = _mm256_permute4x64_epi64::<0xD8>(_mm256_packus_epi32(l0, l1));
-                let out = _mm_packus_epi16(
-                    _mm256_castsi256_si128(p16),
-                    _mm256_extracti128_si256::<1>(p16),
-                );
-                _mm_storeu_si128(d, out);
+                luma_4bpp_16_v3(t, s, d, w_rb, w_ga, mask_ff, add128);
             }
             if blocks * 16 < n
                 && let (Some(sl), Some(dl)) = (
@@ -1624,34 +1650,7 @@ mod sample_ops {
                     dst.get_mut(tail..).and_then(|r| r.first_chunk_mut::<16>()),
                 )
             {
-                let [s0, s1] = sl.as_chunks::<32>().0 else {
-                    unreachable!()
-                };
-                let p0 = _mm256_loadu_si256(s0);
-                let p1 = _mm256_loadu_si256(s1);
-
-                let rb0 = _mm256_and_si256(p0, mask_ff);
-                let ga0 = _mm256_srli_epi16::<8>(p0);
-                let sum0 = _mm256_add_epi32(
-                    _mm256_add_epi32(_mm256_madd_epi16(rb0, w_rb), _mm256_madd_epi16(ga0, w_ga)),
-                    add128,
-                );
-                let l0 = _mm256_srli_epi32::<8>(sum0);
-
-                let rb1 = _mm256_and_si256(p1, mask_ff);
-                let ga1 = _mm256_srli_epi16::<8>(p1);
-                let sum1 = _mm256_add_epi32(
-                    _mm256_add_epi32(_mm256_madd_epi16(rb1, w_rb), _mm256_madd_epi16(ga1, w_ga)),
-                    add128,
-                );
-                let l1 = _mm256_srli_epi32::<8>(sum1);
-
-                let p16 = _mm256_permute4x64_epi64::<0xD8>(_mm256_packus_epi32(l0, l1));
-                let out = _mm_packus_epi16(
-                    _mm256_castsi256_si128(p16),
-                    _mm256_extracti128_si256::<1>(p16),
-                );
-                _mm_storeu_si128(dl, out);
+                luma_4bpp_16_v3(t, sl, dl, w_rb, w_ga, mask_ff, add128);
             }
         } else {
             let w0 = (rb_w & 0xFF) as u16;
