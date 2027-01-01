@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Compute `premultiply_alpha_*_u8` in `u16` instead of `u32` (exact with max
+  intermediate `65_407 <= u16::MAX`), halving vector lane width and avoiding the
+  LLVM <= 23.x big-endian AArch64 `tryCombineMULLWithUZP1` auto-vectorization
+  miscompile so all 168 `garb::bytes` operations pass on `aarch64_be`.
+
 ## [0.3.1] - 2027-01-01
 
 ### Added

@@ -1410,9 +1410,14 @@ mod sample_ops {
     // Alpha channel is preserved unchanged.
 
     /// Fast exact div-by-255: round(x * a / 255).
+    ///
+    /// Computed in `u16` (`255 * 255 + 128 = 65_153`, `t + (t >> 8) <= 65_407`)
+    /// so vector lanes stay 16-bit wide and avoid the unnecessary `u8 -> u32 -> u16`
+    /// round-trip that triggers an LLVM <= 23.x AArch64 big-endian codegen bug
+    /// (`tryCombineMULLWithUZP1`, fixed in LLVM 24).
     #[inline(always)]
     fn premul_u8(c: u8, a: u8) -> u8 {
-        let t = c as u32 * a as u32 + 128;
+        let t = c as u16 * a as u16 + 128;
         ((t + (t >> 8)) >> 8) as u8
     }
 
