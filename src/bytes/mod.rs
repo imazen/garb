@@ -9,6 +9,7 @@
 use crate::SizeError;
 use archmage::incant;
 
+#[cfg_attr(target_arch = "x86_64", allow(unused_macros))]
 macro_rules! strided_inplace {
     ($row_fn:expr, $t:expr, $buf:expr, $w:expr, $h:expr, $stride:expr, $bpp:expr) => {{
         let row_bytes = $w * $bpp;
@@ -30,6 +31,7 @@ macro_rules! strided_inplace {
     }};
 }
 
+#[cfg_attr(target_arch = "x86_64", allow(unused_macros))]
 macro_rules! strided_copy {
     ($row_fn:expr, $t:expr, $src:expr, $dst:expr, $w:expr, $h:expr, $ss:expr, $ds:expr, $sbpp:expr, $dbpp:expr) => {{
         let s_bytes = $w * $sbpp;

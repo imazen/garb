@@ -143,7 +143,10 @@ pub fn convert_u8_to_u16(src: &[u8], dst: &mut [u8]) -> Result<(), SizeError> {
         return Err(SizeError::NotPixelAligned);
     }
     check_copy(src.len(), 1, dst.len(), 2)?;
-    incant!(convert_u8_to_u16_impl(src, dst), [v3, neon, scalar]);
+    incant!(
+        convert_u8_to_u16_impl(src, dst),
+        [v3, neon, wasm128, scalar]
+    );
     Ok(())
 }
 
@@ -153,7 +156,10 @@ pub fn convert_u8_to_u16(src: &[u8], dst: &mut [u8]) -> Result<(), SizeError> {
 /// `dst` must have at least `src.len() / 2` bytes.
 pub fn convert_u16_to_u8(src: &[u8], dst: &mut [u8]) -> Result<(), SizeError> {
     check_copy(src.len(), 2, dst.len(), 1)?;
-    incant!(convert_u16_to_u8_impl(src, dst), [v3, neon, scalar]);
+    incant!(
+        convert_u16_to_u8_impl(src, dst),
+        [v3, neon, wasm128, scalar]
+    );
     Ok(())
 }
 
@@ -167,14 +173,14 @@ pub fn gray_to_rgb(src: &[u8], dst: &mut [u8]) -> Result<(), SizeError> {
         return Err(SizeError::NotPixelAligned);
     }
     check_copy(src.len(), 1, dst.len(), 3)?;
-    incant!(gray_to_rgb_impl(src, dst), [scalar]);
+    incant!(gray_to_rgb_impl(src, dst), [v3, wasm128, scalar]);
     Ok(())
 }
 
 /// GrayAlpha (2 bytes/px) → RGB/BGR (3 bytes/px). R=G=B=gray, alpha dropped.
 pub fn gray_alpha_to_rgb(src: &[u8], dst: &mut [u8]) -> Result<(), SizeError> {
     check_copy(src.len(), 2, dst.len(), 3)?;
-    incant!(gray_alpha_to_rgb_impl(src, dst), [scalar]);
+    incant!(gray_alpha_to_rgb_impl(src, dst), [v3, wasm128, scalar]);
     Ok(())
 }
 
@@ -184,14 +190,14 @@ pub fn gray_to_gray_alpha(src: &[u8], dst: &mut [u8]) -> Result<(), SizeError> {
         return Err(SizeError::NotPixelAligned);
     }
     check_copy(src.len(), 1, dst.len(), 2)?;
-    incant!(gray_to_gray_alpha_impl(src, dst), [scalar]);
+    incant!(gray_to_gray_alpha_impl(src, dst), [v3, wasm128, scalar]);
     Ok(())
 }
 
 /// GrayAlpha (2 bytes/px) → Gray (1 byte/px). Drops alpha.
 pub fn gray_alpha_to_gray(src: &[u8], dst: &mut [u8]) -> Result<(), SizeError> {
     check_copy(src.len(), 2, dst.len(), 1)?;
-    incant!(gray_alpha_to_gray_impl(src, dst), [scalar]);
+    incant!(gray_alpha_to_gray_impl(src, dst), [v3, wasm128, scalar]);
     Ok(())
 }
 
@@ -254,7 +260,7 @@ pub fn gray_to_rgb_strided(
     check_strided(dst.len(), width, height, dst_stride, 3)?;
     incant!(
         gray_to_rgb_strided(src, dst, width, height, src_stride, dst_stride),
-        [scalar]
+        [v3, wasm128, scalar]
     );
     Ok(())
 }
@@ -272,7 +278,7 @@ pub fn gray_alpha_to_rgb_strided(
     check_strided(dst.len(), width, height, dst_stride, 3)?;
     incant!(
         gray_alpha_to_rgb_strided(src, dst, width, height, src_stride, dst_stride),
-        [scalar]
+        [v3, wasm128, scalar]
     );
     Ok(())
 }
@@ -290,7 +296,7 @@ pub fn gray_to_gray_alpha_strided(
     check_strided(dst.len(), width, height, dst_stride, 2)?;
     incant!(
         gray_to_gray_alpha_strided(src, dst, width, height, src_stride, dst_stride),
-        [scalar]
+        [v3, wasm128, scalar]
     );
     Ok(())
 }
@@ -308,7 +314,7 @@ pub fn gray_alpha_to_gray_strided(
     check_strided(dst.len(), width, height, dst_stride, 1)?;
     incant!(
         gray_alpha_to_gray_strided(src, dst, width, height, src_stride, dst_stride),
-        [scalar]
+        [v3, wasm128, scalar]
     );
     Ok(())
 }
@@ -416,7 +422,7 @@ pub fn convert_u8_to_u16_strided(
     check_strided(dst.len(), width, height, dst_stride, 2)?;
     incant!(
         convert_u8_to_u16_strided(src, dst, width, height, src_stride, dst_stride),
-        [v3, neon, scalar]
+        [v3, neon, wasm128, scalar]
     );
     Ok(())
 }
@@ -434,7 +440,7 @@ pub fn convert_u16_to_u8_strided(
     check_strided(dst.len(), width, height, dst_stride, 1)?;
     incant!(
         convert_u16_to_u8_strided(src, dst, width, height, src_stride, dst_stride),
-        [v3, neon, scalar]
+        [v3, neon, wasm128, scalar]
     );
     Ok(())
 }

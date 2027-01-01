@@ -15,19 +15,27 @@ fn policy() -> CompileTimePolicy {
 // --- Helpers to generate test data ---
 
 fn make_4bpp(n_pixels: usize) -> Vec<u8> {
-    (0..n_pixels * 4).map(|i| (i % 251) as u8).collect()
+    (0..n_pixels * 4)
+        .map(|i| i.wrapping_mul(97).wrapping_add(31) as u8)
+        .collect()
 }
 
 fn make_3bpp(n_pixels: usize) -> Vec<u8> {
-    (0..n_pixels * 3).map(|i| (i % 251) as u8).collect()
+    (0..n_pixels * 3)
+        .map(|i| i.wrapping_mul(97).wrapping_add(31) as u8)
+        .collect()
 }
 
 fn make_1bpp(n_pixels: usize) -> Vec<u8> {
-    (0..n_pixels).map(|i| (i % 251) as u8).collect()
+    (0..n_pixels)
+        .map(|i| i.wrapping_mul(97).wrapping_add(31) as u8)
+        .collect()
 }
 
 fn make_2bpp(n_pixels: usize) -> Vec<u8> {
-    (0..n_pixels * 2).map(|i| (i % 251) as u8).collect()
+    (0..n_pixels * 2)
+        .map(|i| i.wrapping_mul(97).wrapping_add(31) as u8)
+        .collect()
 }
 
 // --- Reference (scalar-only) implementations for comparison ---
@@ -2625,4 +2633,497 @@ mod packed_format_tests {
         unaligned_rgba_to_rgba4444: rgba_to_rgba4444, 4, 2;
         unaligned_bgra_to_rgba4444: bgra_to_rgba4444, 4, 2;
     }
+}
+
+/// Exhaustive table-driven verification of all 168 default-feature `garb::bytes`
+/// functions across every active SIMD tier, with high-contrast inputs,
+/// misaligned buffer offsets, oversized destinations (slack), padded strides,
+/// and canary guard bytes before/after every destination.
+#[test]
+fn permutation_all_168_bytes_functions() {
+    type StridedCopyFn = fn(&[u8], &mut [u8], usize, usize, usize, usize) -> Result<(), SizeError>;
+    type StridedInplaceFn = fn(&mut [u8], usize, usize, usize) -> Result<(), SizeError>;
+
+    #[derive(Clone, Copy)]
+    enum FnKind {
+        Copy(fn(&[u8], &mut [u8]) -> Result<(), SizeError>),
+        Inplace(fn(&mut [u8]) -> Result<(), SizeError>),
+        StridedCopy(StridedCopyFn),
+        StridedInplace(StridedInplaceFn),
+    }
+
+    struct Entry {
+        name: &'static str,
+        func: FnKind,
+    }
+
+    macro_rules! entry {
+        (C $n:ident) => {
+            Entry {
+                name: stringify!($n),
+                func: FnKind::Copy($n),
+            }
+        };
+        (I $n:ident) => {
+            Entry {
+                name: stringify!($n),
+                func: FnKind::Inplace($n),
+            }
+        };
+        (SC $n:ident) => {
+            Entry {
+                name: stringify!($n),
+                func: FnKind::StridedCopy($n),
+            }
+        };
+        (SI $n:ident) => {
+            Entry {
+                name: stringify!($n),
+                func: FnKind::StridedInplace($n),
+            }
+        };
+    }
+
+    static TABLE: &[Entry] = &[
+        entry!(I rgba_to_bgra_inplace),
+        entry!(C rgba_to_bgra),
+        entry!(I fill_alpha_rgba),
+        entry!(I fill_alpha_bgra),
+        entry!(C rgb_to_bgra),
+        entry!(C rgb_to_rgba),
+        entry!(C gray_to_rgba),
+        entry!(C gray_alpha_to_rgba),
+        entry!(SI rgba_to_bgra_inplace_strided),
+        entry!(SC rgba_to_bgra_strided),
+        entry!(SI fill_alpha_rgba_strided),
+        entry!(SI fill_alpha_bgra_strided),
+        entry!(SC rgb_to_bgra_strided),
+        entry!(SC rgb_to_rgba_strided),
+        entry!(SC gray_to_rgba_strided),
+        entry!(SC gray_alpha_to_rgba_strided),
+        entry!(I rgb_to_bgr_inplace),
+        entry!(C rgb_to_bgr),
+        entry!(C rgba_to_rgb),
+        entry!(C bgra_to_rgb),
+        entry!(SI rgb_to_bgr_inplace_strided),
+        entry!(SC rgb_to_bgr_strided),
+        entry!(SC rgba_to_rgb_strided),
+        entry!(SC bgra_to_rgb_strided),
+        entry!(I argb_to_rgba_inplace),
+        entry!(C argb_to_rgba),
+        entry!(I rgba_to_argb_inplace),
+        entry!(C rgba_to_argb),
+        entry!(I argb_to_bgra_inplace),
+        entry!(C argb_to_bgra),
+        entry!(I fill_alpha_argb),
+        entry!(I fill_alpha_xrgb),
+        entry!(C rgb_to_argb),
+        entry!(C rgb_to_abgr),
+        entry!(C argb_to_rgb),
+        entry!(C argb_to_bgr),
+        entry!(C gray_to_argb),
+        entry!(C gray_alpha_to_argb),
+        entry!(SI argb_to_rgba_inplace_strided),
+        entry!(SC argb_to_rgba_strided),
+        entry!(SI rgba_to_argb_inplace_strided),
+        entry!(SC rgba_to_argb_strided),
+        entry!(SI argb_to_bgra_inplace_strided),
+        entry!(SC argb_to_bgra_strided),
+        entry!(SI fill_alpha_argb_strided),
+        entry!(SI fill_alpha_xrgb_strided),
+        entry!(SC rgb_to_argb_strided),
+        entry!(SC rgb_to_abgr_strided),
+        entry!(SC argb_to_rgb_strided),
+        entry!(SC argb_to_bgr_strided),
+        entry!(SC gray_to_argb_strided),
+        entry!(SC gray_alpha_to_argb_strided),
+        entry!(I bgra_to_rgba_inplace),
+        entry!(C bgra_to_rgba),
+        entry!(I bgr_to_rgb_inplace),
+        entry!(C bgr_to_rgb),
+        entry!(C bgr_to_rgba),
+        entry!(C bgr_to_bgra),
+        entry!(C gray_to_bgra),
+        entry!(C gray_alpha_to_bgra),
+        entry!(C bgra_to_bgr),
+        entry!(C rgba_to_bgr),
+        entry!(SI bgra_to_rgba_inplace_strided),
+        entry!(SC bgra_to_rgba_strided),
+        entry!(SC bgr_to_rgba_strided),
+        entry!(SC bgr_to_bgra_strided),
+        entry!(SC gray_to_bgra_strided),
+        entry!(SC gray_alpha_to_bgra_strided),
+        entry!(SC bgra_to_bgr_strided),
+        entry!(SC rgba_to_bgr_strided),
+        entry!(SI bgr_to_rgb_inplace_strided),
+        entry!(SC bgr_to_rgb_strided),
+        entry!(I abgr_to_bgra_inplace),
+        entry!(C abgr_to_bgra),
+        entry!(I bgra_to_abgr_inplace),
+        entry!(C bgra_to_abgr),
+        entry!(I bgra_to_argb_inplace),
+        entry!(C bgra_to_argb),
+        entry!(I abgr_to_rgba_inplace),
+        entry!(C abgr_to_rgba),
+        entry!(I rgba_to_abgr_inplace),
+        entry!(C rgba_to_abgr),
+        entry!(I fill_alpha_abgr),
+        entry!(I fill_alpha_xbgr),
+        entry!(C bgr_to_argb),
+        entry!(C bgr_to_abgr),
+        entry!(C abgr_to_bgr),
+        entry!(C abgr_to_rgb),
+        entry!(C gray_to_abgr),
+        entry!(C gray_alpha_to_abgr),
+        entry!(SI abgr_to_bgra_inplace_strided),
+        entry!(SC abgr_to_bgra_strided),
+        entry!(SI bgra_to_abgr_inplace_strided),
+        entry!(SC bgra_to_abgr_strided),
+        entry!(SI bgra_to_argb_inplace_strided),
+        entry!(SC bgra_to_argb_strided),
+        entry!(SI abgr_to_rgba_inplace_strided),
+        entry!(SC abgr_to_rgba_strided),
+        entry!(SI rgba_to_abgr_inplace_strided),
+        entry!(SC rgba_to_abgr_strided),
+        entry!(SI fill_alpha_abgr_strided),
+        entry!(SI fill_alpha_xbgr_strided),
+        entry!(SC bgr_to_argb_strided),
+        entry!(SC bgr_to_abgr_strided),
+        entry!(SC abgr_to_bgr_strided),
+        entry!(SC abgr_to_rgb_strided),
+        entry!(SC gray_to_abgr_strided),
+        entry!(SC gray_alpha_to_abgr_strided),
+        entry!(C rgb_to_gray),
+        entry!(C bgr_to_gray),
+        entry!(C rgba_to_gray),
+        entry!(C bgra_to_gray),
+        entry!(C convert_u8_to_u16),
+        entry!(C convert_u16_to_u8),
+        entry!(C gray_to_rgb),
+        entry!(C gray_alpha_to_rgb),
+        entry!(C gray_to_gray_alpha),
+        entry!(C gray_alpha_to_gray),
+        entry!(C rgb_to_gray_identity),
+        entry!(C rgba_to_gray_identity),
+        entry!(C gray_to_bgr),
+        entry!(C gray_alpha_to_bgr),
+        entry!(C bgr_to_gray_identity),
+        entry!(C bgra_to_gray_identity),
+        entry!(SC gray_to_rgb_strided),
+        entry!(SC gray_alpha_to_rgb_strided),
+        entry!(SC gray_to_gray_alpha_strided),
+        entry!(SC gray_alpha_to_gray_strided),
+        entry!(SC rgb_to_gray_identity_strided),
+        entry!(SC rgba_to_gray_identity_strided),
+        entry!(SC gray_to_bgr_strided),
+        entry!(SC gray_alpha_to_bgr_strided),
+        entry!(SC bgr_to_gray_identity_strided),
+        entry!(SC bgra_to_gray_identity_strided),
+        entry!(SC convert_u8_to_u16_strided),
+        entry!(SC convert_u16_to_u8_strided),
+        entry!(I premultiply_alpha_rgba_u8),
+        entry!(I premultiply_alpha_bgra_u8),
+        entry!(C premultiply_alpha_rgba_u8_copy),
+        entry!(C premultiply_alpha_bgra_u8_copy),
+        entry!(SI premultiply_alpha_rgba_u8_strided),
+        entry!(SI premultiply_alpha_bgra_u8_strided),
+        entry!(SC premultiply_alpha_rgba_u8_copy_strided),
+        entry!(SC premultiply_alpha_bgra_u8_copy_strided),
+        entry!(C rgb_to_gray_bt709),
+        entry!(SC rgb_to_gray_bt709_strided),
+        entry!(C bgr_to_gray_bt709),
+        entry!(SC bgr_to_gray_bt709_strided),
+        entry!(C rgba_to_gray_bt709),
+        entry!(SC rgba_to_gray_bt709_strided),
+        entry!(C bgra_to_gray_bt709),
+        entry!(SC bgra_to_gray_bt709_strided),
+        entry!(C rgb_to_gray_bt601),
+        entry!(SC rgb_to_gray_bt601_strided),
+        entry!(C bgr_to_gray_bt601),
+        entry!(SC bgr_to_gray_bt601_strided),
+        entry!(C rgba_to_gray_bt601),
+        entry!(SC rgba_to_gray_bt601_strided),
+        entry!(C bgra_to_gray_bt601),
+        entry!(SC bgra_to_gray_bt601_strided),
+        entry!(C rgb_to_gray_bt2020),
+        entry!(SC rgb_to_gray_bt2020_strided),
+        entry!(C bgr_to_gray_bt2020),
+        entry!(SC bgr_to_gray_bt2020_strided),
+        entry!(C rgba_to_gray_bt2020),
+        entry!(SC rgba_to_gray_bt2020_strided),
+        entry!(C bgra_to_gray_bt2020),
+        entry!(SC bgra_to_gray_bt2020_strided),
+    ];
+
+    fn chans(fmt: &str) -> &'static [u8] {
+        match fmt {
+            "rgb" => b"RGB",
+            "bgr" => b"BGR",
+            "rgba" => b"RGBA",
+            "bgra" => b"BGRA",
+            "argb" | "xrgb" => b"ARGB",
+            "abgr" | "xbgr" => b"ABGR",
+            "gray" => b"Y",
+            "gray_alpha" => b"YA",
+            other => panic!("unknown format {other}"),
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    enum RefOp {
+        Map(&'static [u8], &'static [u8]),
+        Luma(&'static [u8], [u32; 3]),
+        Ident(usize),
+        Fill(&'static [u8]),
+        U8U16,
+        U16U8,
+        Premul,
+    }
+
+    fn parse_op(name: &str) -> RefOp {
+        let n = name.strip_suffix("_strided").unwrap_or(name);
+        let n = n.strip_suffix("_inplace").unwrap_or(n);
+        if n == "convert_u8_to_u16" {
+            return RefOp::U8U16;
+        }
+        if n == "convert_u16_to_u8" {
+            return RefOp::U16U8;
+        }
+        if n.starts_with("premultiply") {
+            return RefOp::Premul;
+        }
+        if let Some(f) = n.strip_prefix("fill_alpha_") {
+            return RefOp::Fill(chans(f));
+        }
+        let i = n.find("_to_").expect("missing _to_");
+        let (s, d) = (chans(&n[..i]), &n[i + 4..]);
+        match d {
+            "gray_identity" => RefOp::Ident(s.len()),
+            "gray_bt709" => RefOp::Luma(s, [54, 183, 19]),
+            "gray" if s.len() >= 3 => RefOp::Luma(s, [54, 183, 19]),
+            "gray_bt601" => RefOp::Luma(s, [77, 150, 29]),
+            "gray_bt2020" => RefOp::Luma(s, [67, 174, 15]),
+            _ => RefOp::Map(s, chans(d)),
+        }
+    }
+
+    impl RefOp {
+        fn bpp(self) -> (usize, usize) {
+            match self {
+                Self::Map(s, d) => (s.len(), d.len()),
+                Self::Luma(s, _) => (s.len(), 1),
+                Self::Ident(n) => (n, 1),
+                Self::Fill(_) | Self::Premul => (4, 4),
+                Self::U8U16 => (1, 2),
+                Self::U16U8 => (2, 1),
+            }
+        }
+
+        fn apply(self, s: &[u8], d: &mut [u8]) {
+            match self {
+                Self::Map(sc, dc) => {
+                    for (o, &c) in d.iter_mut().zip(dc) {
+                        let find = |ch: u8| sc.iter().position(|&x| x == ch);
+                        *o = match find(c).or_else(|| if c != b'A' { find(b'Y') } else { None }) {
+                            Some(i) => s[i],
+                            None => {
+                                assert_eq!(c, b'A');
+                                255
+                            }
+                        };
+                    }
+                }
+                Self::Luma(sc, w) => {
+                    let mut t = 128u32;
+                    for (k, c) in b"RGB".iter().enumerate() {
+                        t += w[k] * s[sc.iter().position(|x| x == c).unwrap()] as u32;
+                    }
+                    d[0] = (t >> 8) as u8;
+                }
+                Self::Ident(_) => d[0] = s[0],
+                Self::Fill(sc) => {
+                    for i in 0..4 {
+                        d[i] = if sc[i] == b'A' { 255 } else { s[i] };
+                    }
+                }
+                Self::U8U16 => d.copy_from_slice(&(s[0] as u16 * 257).to_ne_bytes()),
+                Self::U16U8 => {
+                    d[0] = ((u16::from_ne_bytes([s[0], s[1]]) as u32 + 128) / 257) as u8;
+                }
+                Self::Premul => {
+                    for i in 0..3 {
+                        d[i] = ((s[i] as u32 * s[3] as u32 * 2 + 255) / 510) as u8;
+                    }
+                    d[3] = s[3];
+                }
+            }
+        }
+    }
+
+    const BUF_LEN: usize = 4096;
+    let mut src_buf = vec![0u8; BUF_LEN];
+    let mut work_buf = vec![0u8; BUF_LEN];
+    let mut want_buf = vec![0u8; BUF_LEN];
+    let mut got_buf = vec![0u8; BUF_LEN];
+
+    let mut seed: u64 = 0x9E37_79B9_7F4A_7C15;
+    let mut fill_bytes = |buf: &mut [u8], mode: usize| {
+        for x in buf {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            let r = (seed >> 24) as u8;
+            *x = match mode {
+                0 => r,
+                1 if r & 1 == 0 => 0,
+                _ => 255,
+            };
+        }
+    };
+
+    let widths_contig: &[usize] = &[
+        1, 2, 3, 4, 5, 7, 8, 9, 11, 15, 16, 17, 19, 23, 24, 31, 32, 33, 35, 47, 48, 49, 63, 64, 65,
+        67, 70, 73, 127, 128, 129,
+    ];
+    let widths_strided: &[usize] = &[
+        1, 2, 3, 4, 7, 8, 15, 16, 17, 19, 31, 32, 33, 48, 63, 64, 65, 70,
+    ];
+
+    let report = for_each_token_permutation(policy(), |perm| {
+        for e in TABLE {
+            let op = parse_op(e.name);
+            let (sb, db) = op.bpp();
+            match e.func {
+                FnKind::Copy(_) | FnKind::Inplace(_) => {
+                    let inplace = matches!(e.func, FnKind::Inplace(_));
+                    for &w in widths_contig {
+                        let slacks: &[usize] = if inplace { &[0] } else { &[0, 1, 7, 33] };
+                        for (k, &slack) in slacks.iter().enumerate() {
+                            let so = (w * 5 + k) % 17;
+                            let doff = (w * 3 + k) % 19;
+                            let sl = w * sb;
+                            let dl = w * db + slack;
+                            let end = doff + dl + 32;
+                            let mode = if w % 11 == 0 {
+                                1
+                            } else if w == 31 {
+                                2
+                            } else {
+                                0
+                            };
+                            fill_bytes(&mut src_buf[so..so + sl], mode);
+                            if inplace {
+                                fill_bytes(&mut work_buf[..end], mode);
+                            } else {
+                                work_buf[..end].fill(0xC5);
+                            }
+                            want_buf[..end].copy_from_slice(&work_buf[..end]);
+                            for x in 0..w {
+                                let mut p = [0u8; 4];
+                                let mut q = [0u8; 4];
+                                if inplace {
+                                    p[..sb].copy_from_slice(&work_buf[doff + x * sb..][..sb]);
+                                } else {
+                                    p[..sb].copy_from_slice(&src_buf[so + x * sb..][..sb]);
+                                }
+                                op.apply(&p[..sb], &mut q[..db]);
+                                want_buf[doff + x * db..][..db].copy_from_slice(&q[..db]);
+                            }
+                            got_buf[..end].copy_from_slice(&work_buf[..end]);
+                            let res = match e.func {
+                                FnKind::Copy(f) => {
+                                    f(&src_buf[so..so + sl], &mut got_buf[doff..doff + dl])
+                                }
+                                FnKind::Inplace(f) => f(&mut got_buf[doff..doff + dl]),
+                                _ => unreachable!(),
+                            };
+                            assert_eq!(res, Ok(()), "{} w={w} slack={slack} tier={perm}", e.name);
+                            assert_eq!(
+                                &got_buf[..end],
+                                &want_buf[..end],
+                                "{} w={w} slack={slack} tier={perm}",
+                                e.name
+                            );
+                        }
+                    }
+                }
+                FnKind::StridedCopy(_) | FnKind::StridedInplace(_) => {
+                    let inplace = matches!(e.func, FnKind::StridedInplace(_));
+                    for &w in widths_strided {
+                        for h in [1usize, 3] {
+                            let pads: &[(usize, usize)] = if inplace {
+                                &[(0, 0), (13, 13)]
+                            } else {
+                                &[(0, 0), (0, 5), (3, 0), (13, 29)]
+                            };
+                            for &(sp, dp) in pads {
+                                let ss = w * sb + sp;
+                                let ds = w * db + dp;
+                                let slack = if inplace { 0 } else { 19 };
+                                let so = (w + h) % 17;
+                                let doff = (w * 3 + h) % 19;
+                                let sl = (h - 1) * ss + w * sb + slack;
+                                let dl = (h - 1) * ds + w * db + slack;
+                                let end = doff + dl + 32;
+                                let mode = if w % 7 == 0 { 1 } else { 0 };
+                                fill_bytes(&mut src_buf[so..so + sl], mode);
+                                if inplace {
+                                    fill_bytes(&mut work_buf[..end], mode);
+                                } else {
+                                    work_buf[..end].fill(0xC5);
+                                }
+                                want_buf[..end].copy_from_slice(&work_buf[..end]);
+                                for y in 0..h {
+                                    for x in 0..w {
+                                        let mut p = [0u8; 4];
+                                        let mut q = [0u8; 4];
+                                        if inplace {
+                                            p[..sb].copy_from_slice(
+                                                &work_buf[doff + y * ds + x * sb..][..sb],
+                                            );
+                                        } else {
+                                            p[..sb].copy_from_slice(
+                                                &src_buf[so + y * ss + x * sb..][..sb],
+                                            );
+                                        }
+                                        op.apply(&p[..sb], &mut q[..db]);
+                                        want_buf[doff + y * ds + x * db..][..db]
+                                            .copy_from_slice(&q[..db]);
+                                    }
+                                }
+                                got_buf[..end].copy_from_slice(&work_buf[..end]);
+                                let res = match e.func {
+                                    FnKind::StridedCopy(f) => f(
+                                        &src_buf[so..so + sl],
+                                        &mut got_buf[doff..doff + dl],
+                                        w,
+                                        h,
+                                        ss,
+                                        ds,
+                                    ),
+                                    FnKind::StridedInplace(f) => {
+                                        f(&mut got_buf[doff..doff + dl], w, h, ds)
+                                    }
+                                    _ => unreachable!(),
+                                };
+                                assert_eq!(
+                                    res,
+                                    Ok(()),
+                                    "{} w={w} h={h} ss={ss} ds={ds} tier={perm}",
+                                    e.name
+                                );
+                                assert_eq!(
+                                    &got_buf[..end],
+                                    &want_buf[..end],
+                                    "{} w={w} h={h} ss={ss} ds={ds} tier={perm}",
+                                    e.name
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    });
+    std::eprintln!("all_168_bytes_functions: {report}");
 }
