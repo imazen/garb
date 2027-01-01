@@ -44,9 +44,10 @@ const RGB_ALIGN_PERM_TAIL32_AVX: [i8; 32] = [
     2, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0, 5, 0, 0, 0, 5, 0, 0, 0, 6, 0, 0, 0, 7, 0, 0, 0, 7, 0, 0, 0,
 ];
 
-// Aligns `load_rgb24_lanes` (`lo = s[0..16]`, `hi = s[8..24]`) into bytes 0..12 of each lane.
-const RGB_ALIGN_PERM_24_AVX: [i8; 32] = [
-    0, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 5, 0, 0, 0, 6, 0, 0, 0, 7, 0, 0, 0, 7, 0, 0, 0,
+// Shifts lane-1 byte shuffle indices by +4 so `set_m128i(s[8..24], s[0..16])`
+// expands 8 RGB pixels without a cross-lane `vpermd`.
+const ADD_4_HI_LANE_AVX: [i8; 32] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
 ];
 
 // 3bpp swap shuffle: reverse bytes 0↔2 in each 3-byte group (4 pixels per 16 bytes)
@@ -285,112 +286,265 @@ fn or_4bpp_inplace_strided_v3(
 }
 
 #[rite]
-#[inline(always)]
-fn expand_rgb_3to4_blocks_v3(
+fn expand_rgb_3to4_row_v3(
     _token: X64V3Token,
     src: &[u8],
     dst: &mut [u8],
     shuf_tbl: &[i8; 32],
     alpha_tbl: &[i8; 32],
-) -> usize {
-    let perm0 = _mm256_loadu_si256(&RGB_ALIGN_PERM_AVX);
-    let perm3 = _mm256_loadu_si256(&RGB_ALIGN_PERM_TAIL32_AVX);
-    let perm24 = _mm256_loadu_si256(&RGB_ALIGN_PERM_24_AVX);
+) {
     let shuf = _mm256_loadu_si256(shuf_tbl);
     let alpha = _mm256_loadu_si256(alpha_tbl);
+    let npx = (src.len() / 3).min(dst.len() / 4);
 
-    let (s96, _) = src.as_chunks::<96>();
-    let (d128, _) = dst.as_chunks_mut::<128>();
-    let quad_blocks = s96.len().min(d128.len());
-    for (s, d) in s96.iter().zip(d128.iter_mut()) {
-        let s0: &[u8; 32] = s[0..32].try_into().unwrap();
-        let s1: &[u8; 32] = s[24..56].try_into().unwrap();
-        let s2: &[u8; 32] = s[48..80].try_into().unwrap();
-        let s3: &[u8; 32] = s[64..96].try_into().unwrap();
-        let (d0, d_rest) = d.split_first_chunk_mut::<32>().unwrap();
-        let (d1, d_rest) = d_rest.split_first_chunk_mut::<32>().unwrap();
-        let (d2, d_rest) = d_rest.split_first_chunk_mut::<32>().unwrap();
-        let d3: &mut [u8; 32] = d_rest.try_into().unwrap();
+    if let Some(tail_px) = npx.checked_sub(8) {
+        let mut done8 = 0usize;
+        if npx >= 32 {
+            let perm0 = _mm256_loadu_si256(&RGB_ALIGN_PERM_AVX);
+            let perm3 = _mm256_loadu_si256(&RGB_ALIGN_PERM_TAIL32_AVX);
+            let (s96, _) = src.as_chunks::<96>();
+            let (d128, _) = dst.as_chunks_mut::<128>();
+            let quad_blocks = s96.len().min(d128.len());
+            for (s, d) in s96.iter().zip(d128.iter_mut()) {
+                let s0: &[u8; 32] = s[0..32].try_into().unwrap();
+                let s1: &[u8; 32] = s[24..56].try_into().unwrap();
+                let s2: &[u8; 32] = s[48..80].try_into().unwrap();
+                let s3: &[u8; 32] = s[64..96].try_into().unwrap();
+                let [d0, d1, d2, d3] = d.as_chunks_mut::<32>().0 else {
+                    unreachable!()
+                };
 
-        let r0 = _mm256_or_si256(
-            _mm256_shuffle_epi8(
-                _mm256_permutevar8x32_epi32(_mm256_loadu_si256(s0), perm0),
-                shuf,
-            ),
-            alpha,
-        );
-        let r1 = _mm256_or_si256(
-            _mm256_shuffle_epi8(
-                _mm256_permutevar8x32_epi32(_mm256_loadu_si256(s1), perm0),
-                shuf,
-            ),
-            alpha,
-        );
-        let r2 = _mm256_or_si256(
-            _mm256_shuffle_epi8(
-                _mm256_permutevar8x32_epi32(_mm256_loadu_si256(s2), perm0),
-                shuf,
-            ),
-            alpha,
-        );
-        let r3 = _mm256_or_si256(
-            _mm256_shuffle_epi8(
-                _mm256_permutevar8x32_epi32(_mm256_loadu_si256(s3), perm3),
-                shuf,
-            ),
-            alpha,
-        );
-        _mm256_storeu_si256(d0, r0);
-        _mm256_storeu_si256(d1, r1);
-        _mm256_storeu_si256(d2, r2);
-        _mm256_storeu_si256(d3, r3);
-    }
+                let r0 = _mm256_or_si256(
+                    _mm256_shuffle_epi8(
+                        _mm256_permutevar8x32_epi32(_mm256_loadu_si256(s0), perm0),
+                        shuf,
+                    ),
+                    alpha,
+                );
+                let r1 = _mm256_or_si256(
+                    _mm256_shuffle_epi8(
+                        _mm256_permutevar8x32_epi32(_mm256_loadu_si256(s1), perm0),
+                        shuf,
+                    ),
+                    alpha,
+                );
+                let r2 = _mm256_or_si256(
+                    _mm256_shuffle_epi8(
+                        _mm256_permutevar8x32_epi32(_mm256_loadu_si256(s2), perm0),
+                        shuf,
+                    ),
+                    alpha,
+                );
+                let r3 = _mm256_or_si256(
+                    _mm256_shuffle_epi8(
+                        _mm256_permutevar8x32_epi32(_mm256_loadu_si256(s3), perm3),
+                        shuf,
+                    ),
+                    alpha,
+                );
+                _mm256_storeu_si256(d0, r0);
+                _mm256_storeu_si256(d1, r1);
+                _mm256_storeu_si256(d2, r2);
+                _mm256_storeu_si256(d3, r3);
+            }
+            done8 = quad_blocks * 4;
+        }
 
-    let mut done8 = quad_blocks * 4;
-    if let (Some(sr), Some(dr)) = (
-        src.get(quad_blocks * 96..),
-        dst.get_mut(quad_blocks * 128..),
-    ) {
-        let (s24, _) = sr.as_chunks::<24>();
-        let (d32, _) = dr.as_chunks_mut::<32>();
-        for (s, d) in s24.iter().zip(d32.iter_mut()).take(3) {
-            let lo = _mm_loadu_si128(s.first_chunk::<16>().unwrap());
-            let hi = _mm_loadu_si128(s.last_chunk::<16>().unwrap());
-            let aligned = _mm256_permutevar8x32_epi32(_mm256_set_m128i(hi, lo), perm24);
-            let out = _mm256_or_si256(_mm256_shuffle_epi8(aligned, shuf), alpha);
-            _mm256_storeu_si256(d, out);
-            done8 += 1;
+        let shuf24 = _mm256_add_epi8(shuf, _mm256_loadu_si256(&ADD_4_HI_LANE_AVX));
+        if let (Some(sr), Some(dr)) = (src.get(done8 * 24..), dst.get_mut(done8 * 32..)) {
+            let (s24, _) = sr.as_chunks::<24>();
+            let (d32, _) = dr.as_chunks_mut::<32>();
+            for (s, d) in s24.iter().zip(d32.iter_mut()).take(3) {
+                let lo = _mm_loadu_si128(s.first_chunk::<16>().unwrap());
+                let hi = _mm_loadu_si128(s.last_chunk::<16>().unwrap());
+                let out =
+                    _mm256_or_si256(_mm256_shuffle_epi8(_mm256_set_m128i(hi, lo), shuf24), alpha);
+                _mm256_storeu_si256(d, out);
+                done8 += 1;
+            }
+        }
+
+        if done8 * 8 < npx {
+            if let (Some(sl), Some(dl)) = (
+                src.get(tail_px * 3..).and_then(|r| r.first_chunk::<24>()),
+                dst.get_mut(tail_px * 4..)
+                    .and_then(|r| r.first_chunk_mut::<32>()),
+            ) {
+                let lo = _mm_loadu_si128(sl.first_chunk::<16>().unwrap());
+                let hi = _mm_loadu_si128(sl.last_chunk::<16>().unwrap());
+                let out =
+                    _mm256_or_si256(_mm256_shuffle_epi8(_mm256_set_m128i(hi, lo), shuf24), alpha);
+                _mm256_storeu_si256(dl, out);
+            }
+        }
+    } else {
+        let shuf128 = _mm256_castsi256_si128(shuf);
+        let alpha128 = _mm256_castsi256_si128(alpha);
+        let s_px = src.as_chunks::<3>().0;
+        let d_px = dst.as_chunks_mut::<4>().0;
+        for (s, d) in s_px.iter().zip(d_px.iter_mut()).take(7) {
+            let px3 = s[0] as u32 | ((s[1] as u32) << 8) | ((s[2] as u32) << 16);
+            let v = _mm_cvtsi32_si128(px3 as i32);
+            let out = _mm_or_si128(_mm_shuffle_epi8(v, shuf128), alpha128);
+            *d = _mm_cvtsi128_si32(out).to_ne_bytes();
         }
     }
-    done8
+}
+
+#[arcane]
+fn expand_rgb_3to4_v3(
+    token: X64V3Token,
+    src: &[u8],
+    dst: &mut [u8],
+    shuf_tbl: &[i8; 32],
+    alpha_tbl: &[i8; 32],
+) {
+    expand_rgb_3to4_row_v3(token, src, dst, shuf_tbl, alpha_tbl);
+}
+
+#[arcane]
+#[allow(clippy::too_many_arguments)]
+fn expand_rgb_3to4_strided_v3(
+    t: X64V3Token,
+    src: &[u8],
+    dst: &mut [u8],
+    w: usize,
+    h: usize,
+    ss: usize,
+    ds: usize,
+    shuf_tbl: &[i8; 32],
+    alpha_tbl: &[i8; 32],
+) {
+    strided_copy!(
+        |tok, sr, dr| expand_rgb_3to4_row_v3(tok, sr, dr, shuf_tbl, alpha_tbl),
+        t,
+        src,
+        dst,
+        w,
+        h,
+        ss,
+        ds,
+        3,
+        4
+    );
 }
 
 #[rite]
-pub(super) fn rgb_to_bgra_row_v3(token: X64V3Token, src: &[u8], dst: &mut [u8]) {
-    let blocks =
-        expand_rgb_3to4_blocks_v3(token, src, dst, &RGB_TO_BGRA_SHUF_AVX, &ALPHA_FF_MASK_AVX);
-    if let (Some(sr), Some(dr)) = (src.get(blocks * 24..), dst.get_mut(blocks * 32..)) {
-        let s_px = sr.as_chunks::<3>().0;
-        let d_px = dr.as_chunks_mut::<4>().0;
+fn strip_4to3_row_v3(_token: X64V3Token, src: &[u8], dst: &mut [u8], shuf_tbl: &[i8; 32]) {
+    let shuf = _mm256_loadu_si256(shuf_tbl);
+    let npx = (src.len() / 4).min(dst.len() / 3);
+
+    if let Some(tail_px) = npx.checked_sub(8) {
+        let pack = _mm256_loadu_si256(&PACK_3X4_PERM_AVX);
+        let mut done8 = 0usize;
+        if npx >= 32 {
+            let (s128, _) = src.as_chunks::<128>();
+            let (d96, _) = dst.as_chunks_mut::<96>();
+            let quad_blocks = s128.len().min(d96.len());
+            for (s, d) in s128.iter().zip(d96.iter_mut()) {
+                let [s0, s1, s2, s3] = s.as_chunks::<32>().0 else {
+                    unreachable!()
+                };
+                let p0 = _mm256_permutevar8x32_epi32(
+                    _mm256_shuffle_epi8(_mm256_loadu_si256(s0), shuf),
+                    pack,
+                );
+                let p1 = _mm256_permutevar8x32_epi32(
+                    _mm256_shuffle_epi8(_mm256_loadu_si256(s1), shuf),
+                    pack,
+                );
+                let p2 = _mm256_permutevar8x32_epi32(
+                    _mm256_shuffle_epi8(_mm256_loadu_si256(s2), shuf),
+                    pack,
+                );
+                let p3 = _mm256_permutevar8x32_epi32(
+                    _mm256_shuffle_epi8(_mm256_loadu_si256(s3), shuf),
+                    pack,
+                );
+                _mm256_storeu_si256::<[u8; 32]>((&mut d[0..32]).try_into().unwrap(), p0);
+                _mm256_storeu_si256::<[u8; 32]>((&mut d[24..56]).try_into().unwrap(), p1);
+                _mm256_storeu_si256::<[u8; 32]>((&mut d[48..80]).try_into().unwrap(), p2);
+                let lo3 = _mm256_castsi256_si128(p3);
+                let hi3 = _mm256_extracti128_si256::<1>(p3);
+                _mm_storeu_si128::<[u8; 16]>((&mut d[72..88]).try_into().unwrap(), lo3);
+                d[88..96].copy_from_slice(&(_mm_cvtsi128_si64(hi3) as u64).to_ne_bytes());
+            }
+            done8 = quad_blocks * 4;
+        }
+
+        if let (Some(sr), Some(dr)) = (src.get(done8 * 32..), dst.get_mut(done8 * 24..)) {
+            let (s32, _) = sr.as_chunks::<32>();
+            let (d24, _) = dr.as_chunks_mut::<24>();
+            for (s, d) in s32.iter().zip(d24.iter_mut()).take(3) {
+                let packed = _mm256_permutevar8x32_epi32(
+                    _mm256_shuffle_epi8(_mm256_loadu_si256(s), shuf),
+                    pack,
+                );
+                let lo = _mm256_castsi256_si128(packed);
+                let hi = _mm256_extracti128_si256::<1>(packed);
+                _mm_storeu_si128::<[u8; 16]>((&mut d[0..16]).try_into().unwrap(), lo);
+                d[16..24].copy_from_slice(&(_mm_cvtsi128_si64(hi) as u64).to_ne_bytes());
+                done8 += 1;
+            }
+        }
+
+        if done8 * 8 < npx {
+            if let (Some(sl), Some(dl)) = (
+                src.get(tail_px * 4..).and_then(|r| r.first_chunk::<32>()),
+                dst.get_mut(tail_px * 3..)
+                    .and_then(|r| r.first_chunk_mut::<24>()),
+            ) {
+                let packed = _mm256_permutevar8x32_epi32(
+                    _mm256_shuffle_epi8(_mm256_loadu_si256(sl), shuf),
+                    pack,
+                );
+                let lo = _mm256_castsi256_si128(packed);
+                let hi = _mm256_extracti128_si256::<1>(packed);
+                _mm_storeu_si128::<[u8; 16]>((&mut dl[0..16]).try_into().unwrap(), lo);
+                dl[16..24].copy_from_slice(&(_mm_cvtsi128_si64(hi) as u64).to_ne_bytes());
+            }
+        }
+    } else {
+        let shuf128 = _mm256_castsi256_si128(shuf);
+        let s_px = src.as_chunks::<4>().0;
+        let d_px = dst.as_chunks_mut::<3>().0;
         for (s, d) in s_px.iter().zip(d_px.iter_mut()).take(7) {
-            *d = (s[2] as u32 | ((s[1] as u32) << 8) | ((s[0] as u32) << 16) | 0xFF00_0000)
-                .to_ne_bytes();
+            let v = _mm_cvtsi32_si128(i32::from_ne_bytes(*s));
+            let out = _mm_cvtsi128_si32(_mm_shuffle_epi8(v, shuf128)).to_ne_bytes();
+            *d = [out[0], out[1], out[2]];
         }
     }
 }
 
-#[rite]
-pub(super) fn rgb_to_rgba_row_v3(token: X64V3Token, src: &[u8], dst: &mut [u8]) {
-    let blocks =
-        expand_rgb_3to4_blocks_v3(token, src, dst, &RGB_TO_RGBA_SHUF_AVX, &ALPHA_FF_MASK_AVX);
-    if let (Some(sr), Some(dr)) = (src.get(blocks * 24..), dst.get_mut(blocks * 32..)) {
-        let s_px = sr.as_chunks::<3>().0;
-        let d_px = dr.as_chunks_mut::<4>().0;
-        for (s, d) in s_px.iter().zip(d_px.iter_mut()).take(7) {
-            *d = (s[0] as u32 | ((s[1] as u32) << 8) | ((s[2] as u32) << 16) | 0xFF00_0000)
-                .to_ne_bytes();
-        }
-    }
+#[arcane]
+fn strip_4to3_v3(token: X64V3Token, src: &[u8], dst: &mut [u8], shuf_tbl: &[i8; 32]) {
+    strip_4to3_row_v3(token, src, dst, shuf_tbl);
+}
+
+#[arcane]
+#[allow(clippy::too_many_arguments)]
+fn strip_4to3_strided_v3(
+    t: X64V3Token,
+    src: &[u8],
+    dst: &mut [u8],
+    w: usize,
+    h: usize,
+    ss: usize,
+    ds: usize,
+    shuf_tbl: &[i8; 32],
+) {
+    strided_copy!(
+        |tok, sr, dr| strip_4to3_row_v3(tok, sr, dr, shuf_tbl),
+        t,
+        src,
+        dst,
+        w,
+        h,
+        ss,
+        ds,
+        4,
+        3
+    );
 }
 
 #[rite]
@@ -499,145 +653,9 @@ pub(super) fn copy_swap_bgr_row_v3(_token: X64V3Token, src: &[u8], dst: &mut [u8
     }
 }
 
-// 4→3 strip alpha (keep order): AVX2 pshufb + vpermd pack
-#[rite]
-pub(super) fn rgba_to_rgb_row_v3(_token: X64V3Token, src: &[u8], dst: &mut [u8]) {
-    let shuf = _mm256_loadu_si256(&RGBA_TO_RGB_SHUF_AVX);
-    let pack = _mm256_loadu_si256(&PACK_3X4_PERM_AVX);
-    let (s_chunks, _) = src.as_chunks::<32>();
-    let (d_chunks, _) = dst.as_chunks_mut::<24>();
-    let blocks = s_chunks.len().min(d_chunks.len());
-    for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
-        let v = _mm256_loadu_si256(s);
-        let stripped = _mm256_shuffle_epi8(v, shuf);
-        let packed = _mm256_permutevar8x32_epi32(stripped, pack);
-        let mut tmp = [0u8; 32];
-        _mm256_storeu_si256(&mut tmp, packed);
-        d.copy_from_slice(&tmp[..24]);
-    }
-    if let (Some(s_rem), Some(d_rem)) = (src.get(blocks * 32..), dst.get_mut(blocks * 24..)) {
-        let s_px = s_rem.as_chunks::<4>().0;
-        let d_px = d_rem.as_chunks_mut::<3>().0;
-        for (s, d) in s_px.iter().zip(d_px.iter_mut()).take(7) {
-            *d = [s[0], s[1], s[2]];
-        }
-    }
-}
-
-// 4→3 strip alpha + swap: BGRA→RGB
-#[rite]
-pub(super) fn bgra_to_rgb_row_v3(_token: X64V3Token, src: &[u8], dst: &mut [u8]) {
-    let shuf = _mm256_loadu_si256(&BGRA_TO_RGB_SHUF_AVX);
-    let pack = _mm256_loadu_si256(&PACK_3X4_PERM_AVX);
-    let (s_chunks, _) = src.as_chunks::<32>();
-    let (d_chunks, _) = dst.as_chunks_mut::<24>();
-    let blocks = s_chunks.len().min(d_chunks.len());
-    for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
-        let v = _mm256_loadu_si256(s);
-        let stripped = _mm256_shuffle_epi8(v, shuf);
-        let packed = _mm256_permutevar8x32_epi32(stripped, pack);
-        let mut tmp = [0u8; 32];
-        _mm256_storeu_si256(&mut tmp, packed);
-        d.copy_from_slice(&tmp[..24]);
-    }
-    if let (Some(s_rem), Some(d_rem)) = (src.get(blocks * 32..), dst.get_mut(blocks * 24..)) {
-        let s_px = s_rem.as_chunks::<4>().0;
-        let d_px = d_rem.as_chunks_mut::<3>().0;
-        for (s, d) in s_px.iter().zip(d_px.iter_mut()).take(7) {
-            *d = [s[2], s[1], s[0]];
-        }
-    }
-}
-
 // ===========================================================================
-// x86-64 AVX2 — ARGB/XRGB rite row implementations (3↔4 and gray)
+// x86-64 AVX2 — ARGB/XRGB rite row implementations (gray)
 // ===========================================================================
-
-#[rite]
-pub(super) fn rgb_to_argb_row_v3(token: X64V3Token, src: &[u8], dst: &mut [u8]) {
-    let blocks = expand_rgb_3to4_blocks_v3(
-        token,
-        src,
-        dst,
-        &RGB_TO_ARGB_SHUF_AVX,
-        &ALPHA_FIRST_MASK_AVX,
-    );
-    if let (Some(sr), Some(dr)) = (src.get(blocks * 24..), dst.get_mut(blocks * 32..)) {
-        let s_px = sr.as_chunks::<3>().0;
-        let d_px = dr.as_chunks_mut::<4>().0;
-        for (s, d) in s_px.iter().zip(d_px.iter_mut()).take(7) {
-            *d = (0xFFu32 | ((s[0] as u32) << 8) | ((s[1] as u32) << 16) | ((s[2] as u32) << 24))
-                .to_le_bytes();
-        }
-    }
-}
-
-#[rite]
-pub(super) fn rgb_to_abgr_row_v3(token: X64V3Token, src: &[u8], dst: &mut [u8]) {
-    let blocks = expand_rgb_3to4_blocks_v3(
-        token,
-        src,
-        dst,
-        &RGB_TO_ABGR_SHUF_AVX,
-        &ALPHA_FIRST_MASK_AVX,
-    );
-    if let (Some(sr), Some(dr)) = (src.get(blocks * 24..), dst.get_mut(blocks * 32..)) {
-        let s_px = sr.as_chunks::<3>().0;
-        let d_px = dr.as_chunks_mut::<4>().0;
-        for (s, d) in s_px.iter().zip(d_px.iter_mut()).take(7) {
-            *d = (0xFFu32 | ((s[2] as u32) << 8) | ((s[1] as u32) << 16) | ((s[0] as u32) << 24))
-                .to_le_bytes();
-        }
-    }
-}
-
-#[rite]
-pub(super) fn argb_to_rgb_row_v3(_token: X64V3Token, src: &[u8], dst: &mut [u8]) {
-    let shuf = _mm256_loadu_si256(&ARGB_TO_RGB_SHUF_AVX);
-    let pack = _mm256_loadu_si256(&PACK_3X4_PERM_AVX);
-    let (s_chunks, _) = src.as_chunks::<32>();
-    let (d_chunks, _) = dst.as_chunks_mut::<24>();
-    let blocks = s_chunks.len().min(d_chunks.len());
-    for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
-        let v = _mm256_loadu_si256(s);
-        let stripped = _mm256_shuffle_epi8(v, shuf);
-        let packed = _mm256_permutevar8x32_epi32(stripped, pack);
-        let mut tmp = [0u8; 32];
-        _mm256_storeu_si256(&mut tmp, packed);
-        d.copy_from_slice(&tmp[..24]);
-    }
-    if let (Some(s_rem), Some(d_rem)) = (src.get(blocks * 32..), dst.get_mut(blocks * 24..)) {
-        let s_px = s_rem.as_chunks::<4>().0;
-        let d_px = d_rem.as_chunks_mut::<3>().0;
-        for (s, d) in s_px.iter().zip(d_px.iter_mut()).take(7) {
-            *d = [s[1], s[2], s[3]];
-        }
-    }
-}
-
-#[rite]
-pub(super) fn argb_to_bgr_row_v3(_token: X64V3Token, src: &[u8], dst: &mut [u8]) {
-    let shuf = _mm256_loadu_si256(&ARGB_TO_BGR_SHUF_AVX);
-    let pack = _mm256_loadu_si256(&PACK_3X4_PERM_AVX);
-    let (s_chunks, _) = src.as_chunks::<32>();
-    let (d_chunks, _) = dst.as_chunks_mut::<24>();
-    let blocks = s_chunks.len().min(d_chunks.len());
-    for (s, d) in s_chunks.iter().zip(d_chunks.iter_mut()) {
-        let v = _mm256_loadu_si256(s);
-        let stripped = _mm256_shuffle_epi8(v, shuf);
-        let packed = _mm256_permutevar8x32_epi32(stripped, pack);
-        let mut tmp = [0u8; 32];
-        _mm256_storeu_si256(&mut tmp, packed);
-        d.copy_from_slice(&tmp[..24]);
-    }
-    if let (Some(s_rem), Some(d_rem)) = (src.get(blocks * 32..), dst.get_mut(blocks * 24..)) {
-        let s_px = s_rem.as_chunks::<4>().0;
-        let d_px = d_rem.as_chunks_mut::<3>().0;
-        for (s, d) in s_px.iter().zip(d_px.iter_mut()).take(7) {
-            *d = [s[3], s[2], s[1]];
-        }
-    }
-}
 
 #[rite]
 pub(super) fn gray_to_4bpp_alpha_first_row_v3(_token: X64V3Token, src: &[u8], dst: &mut [u8]) {
@@ -712,13 +730,13 @@ pub(super) fn copy_swap_br_impl_v3(t: X64V3Token, s: &[u8], d: &mut [u8]) {
 pub(super) fn fill_alpha_impl_v3(t: X64V3Token, b: &mut [u8]) {
     or_4bpp_inplace_v3(t, b, &ALPHA_FF_MASK_AVX);
 }
-#[arcane]
+#[inline(always)]
 pub(super) fn rgb_to_bgra_impl_v3(t: X64V3Token, s: &[u8], d: &mut [u8]) {
-    rgb_to_bgra_row_v3(t, s, d);
+    expand_rgb_3to4_v3(t, s, d, &RGB_TO_BGRA_SHUF_AVX, &ALPHA_FF_MASK_AVX);
 }
-#[arcane]
+#[inline(always)]
 pub(super) fn rgb_to_rgba_impl_v3(t: X64V3Token, s: &[u8], d: &mut [u8]) {
-    rgb_to_rgba_row_v3(t, s, d);
+    expand_rgb_3to4_v3(t, s, d, &RGB_TO_RGBA_SHUF_AVX, &ALPHA_FF_MASK_AVX);
 }
 #[arcane]
 pub(super) fn gray_to_4bpp_impl_v3(t: X64V3Token, s: &[u8], d: &mut [u8]) {
@@ -736,13 +754,13 @@ pub(super) fn swap_bgr_impl_v3(t: X64V3Token, b: &mut [u8]) {
 pub(super) fn copy_swap_bgr_impl_v3(t: X64V3Token, s: &[u8], d: &mut [u8]) {
     copy_swap_bgr_row_v3(t, s, d);
 }
-#[arcane]
+#[inline(always)]
 pub(super) fn rgba_to_rgb_impl_v3(t: X64V3Token, s: &[u8], d: &mut [u8]) {
-    rgba_to_rgb_row_v3(t, s, d);
+    strip_4to3_v3(t, s, d, &RGBA_TO_RGB_SHUF_AVX);
 }
-#[arcane]
+#[inline(always)]
 pub(super) fn bgra_to_rgb_impl_v3(t: X64V3Token, s: &[u8], d: &mut [u8]) {
-    bgra_to_rgb_row_v3(t, s, d);
+    strip_4to3_v3(t, s, d, &BGRA_TO_RGB_SHUF_AVX);
 }
 #[inline(always)]
 pub(super) fn rotate_left_impl_v3(t: X64V3Token, b: &mut [u8]) {
@@ -772,21 +790,21 @@ pub(super) fn copy_reverse_4bpp_impl_v3(t: X64V3Token, s: &[u8], d: &mut [u8]) {
 pub(super) fn fill_alpha_first_impl_v3(t: X64V3Token, b: &mut [u8]) {
     or_4bpp_inplace_v3(t, b, &ALPHA_FIRST_MASK_AVX);
 }
-#[arcane]
+#[inline(always)]
 pub(super) fn rgb_to_argb_impl_v3(t: X64V3Token, s: &[u8], d: &mut [u8]) {
-    rgb_to_argb_row_v3(t, s, d);
+    expand_rgb_3to4_v3(t, s, d, &RGB_TO_ARGB_SHUF_AVX, &ALPHA_FIRST_MASK_AVX);
 }
-#[arcane]
+#[inline(always)]
 pub(super) fn rgb_to_abgr_impl_v3(t: X64V3Token, s: &[u8], d: &mut [u8]) {
-    rgb_to_abgr_row_v3(t, s, d);
+    expand_rgb_3to4_v3(t, s, d, &RGB_TO_ABGR_SHUF_AVX, &ALPHA_FIRST_MASK_AVX);
 }
-#[arcane]
+#[inline(always)]
 pub(super) fn argb_to_rgb_impl_v3(t: X64V3Token, s: &[u8], d: &mut [u8]) {
-    argb_to_rgb_row_v3(t, s, d);
+    strip_4to3_v3(t, s, d, &ARGB_TO_RGB_SHUF_AVX);
 }
-#[arcane]
+#[inline(always)]
 pub(super) fn argb_to_bgr_impl_v3(t: X64V3Token, s: &[u8], d: &mut [u8]) {
-    argb_to_bgr_row_v3(t, s, d);
+    strip_4to3_v3(t, s, d, &ARGB_TO_BGR_SHUF_AVX);
 }
 #[arcane]
 pub(super) fn gray_to_4bpp_alpha_first_impl_v3(t: X64V3Token, s: &[u8], d: &mut [u8]) {
@@ -827,7 +845,7 @@ pub(super) fn fill_alpha_strided_v3(
 ) {
     or_4bpp_inplace_strided_v3(t, buf, w, h, stride, &ALPHA_FF_MASK_AVX);
 }
-#[arcane]
+#[inline(always)]
 pub(super) fn rgb_to_bgra_strided_v3(
     t: X64V3Token,
     src: &[u8],
@@ -837,9 +855,19 @@ pub(super) fn rgb_to_bgra_strided_v3(
     ss: usize,
     ds: usize,
 ) {
-    strided_copy!(rgb_to_bgra_row_v3, t, src, dst, w, h, ss, ds, 3, 4);
+    expand_rgb_3to4_strided_v3(
+        t,
+        src,
+        dst,
+        w,
+        h,
+        ss,
+        ds,
+        &RGB_TO_BGRA_SHUF_AVX,
+        &ALPHA_FF_MASK_AVX,
+    );
 }
-#[arcane]
+#[inline(always)]
 pub(super) fn rgb_to_rgba_strided_v3(
     t: X64V3Token,
     src: &[u8],
@@ -849,7 +877,17 @@ pub(super) fn rgb_to_rgba_strided_v3(
     ss: usize,
     ds: usize,
 ) {
-    strided_copy!(rgb_to_rgba_row_v3, t, src, dst, w, h, ss, ds, 3, 4);
+    expand_rgb_3to4_strided_v3(
+        t,
+        src,
+        dst,
+        w,
+        h,
+        ss,
+        ds,
+        &RGB_TO_RGBA_SHUF_AVX,
+        &ALPHA_FF_MASK_AVX,
+    );
 }
 #[arcane]
 pub(super) fn gray_to_4bpp_strided_v3(
@@ -897,7 +935,7 @@ pub(super) fn copy_swap_bgr_strided_v3(
 ) {
     strided_copy!(copy_swap_bgr_row_v3, t, src, dst, w, h, ss, ds, 3, 3);
 }
-#[arcane]
+#[inline(always)]
 pub(super) fn rgba_to_rgb_strided_v3(
     t: X64V3Token,
     src: &[u8],
@@ -907,9 +945,9 @@ pub(super) fn rgba_to_rgb_strided_v3(
     ss: usize,
     ds: usize,
 ) {
-    strided_copy!(rgba_to_rgb_row_v3, t, src, dst, w, h, ss, ds, 4, 3);
+    strip_4to3_strided_v3(t, src, dst, w, h, ss, ds, &RGBA_TO_RGB_SHUF_AVX);
 }
-#[arcane]
+#[inline(always)]
 pub(super) fn bgra_to_rgb_strided_v3(
     t: X64V3Token,
     src: &[u8],
@@ -919,7 +957,7 @@ pub(super) fn bgra_to_rgb_strided_v3(
     ss: usize,
     ds: usize,
 ) {
-    strided_copy!(bgra_to_rgb_row_v3, t, src, dst, w, h, ss, ds, 4, 3);
+    strip_4to3_strided_v3(t, src, dst, w, h, ss, ds, &BGRA_TO_RGB_SHUF_AVX);
 }
 
 // ===========================================================================
@@ -1002,7 +1040,7 @@ pub(super) fn fill_alpha_first_strided_v3(
 ) {
     or_4bpp_inplace_strided_v3(t, buf, w, h, stride, &ALPHA_FIRST_MASK_AVX);
 }
-#[arcane]
+#[inline(always)]
 pub(super) fn rgb_to_argb_strided_v3(
     t: X64V3Token,
     src: &[u8],
@@ -1012,9 +1050,19 @@ pub(super) fn rgb_to_argb_strided_v3(
     ss: usize,
     ds: usize,
 ) {
-    strided_copy!(rgb_to_argb_row_v3, t, src, dst, w, h, ss, ds, 3, 4);
+    expand_rgb_3to4_strided_v3(
+        t,
+        src,
+        dst,
+        w,
+        h,
+        ss,
+        ds,
+        &RGB_TO_ARGB_SHUF_AVX,
+        &ALPHA_FIRST_MASK_AVX,
+    );
 }
-#[arcane]
+#[inline(always)]
 pub(super) fn rgb_to_abgr_strided_v3(
     t: X64V3Token,
     src: &[u8],
@@ -1024,9 +1072,19 @@ pub(super) fn rgb_to_abgr_strided_v3(
     ss: usize,
     ds: usize,
 ) {
-    strided_copy!(rgb_to_abgr_row_v3, t, src, dst, w, h, ss, ds, 3, 4);
+    expand_rgb_3to4_strided_v3(
+        t,
+        src,
+        dst,
+        w,
+        h,
+        ss,
+        ds,
+        &RGB_TO_ABGR_SHUF_AVX,
+        &ALPHA_FIRST_MASK_AVX,
+    );
 }
-#[arcane]
+#[inline(always)]
 pub(super) fn argb_to_rgb_strided_v3(
     t: X64V3Token,
     src: &[u8],
@@ -1036,9 +1094,9 @@ pub(super) fn argb_to_rgb_strided_v3(
     ss: usize,
     ds: usize,
 ) {
-    strided_copy!(argb_to_rgb_row_v3, t, src, dst, w, h, ss, ds, 4, 3);
+    strip_4to3_strided_v3(t, src, dst, w, h, ss, ds, &ARGB_TO_RGB_SHUF_AVX);
 }
-#[arcane]
+#[inline(always)]
 pub(super) fn argb_to_bgr_strided_v3(
     t: X64V3Token,
     src: &[u8],
@@ -1048,7 +1106,7 @@ pub(super) fn argb_to_bgr_strided_v3(
     ss: usize,
     ds: usize,
 ) {
-    strided_copy!(argb_to_bgr_row_v3, t, src, dst, w, h, ss, ds, 4, 3);
+    strip_4to3_strided_v3(t, src, dst, w, h, ss, ds, &ARGB_TO_BGR_SHUF_AVX);
 }
 #[arcane]
 pub(super) fn gray_to_4bpp_alpha_first_strided_v3(
